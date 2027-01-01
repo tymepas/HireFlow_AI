@@ -1,39 +1,62 @@
 /*
  * Semantic design tokens: the only place colors are defined.
  *
- * PROVISIONAL. Abhijit owns the design system and will supply the final navy and
- * teal values. Until then every token points at a stock Tailwind color, so no
- * custom value looks approved. Components must use the semantic names (bg-primary,
- * text-muted-foreground), never a palette color such as bg-teal-700. Replacing the
- * values below then restyles the whole app.
+ * Final navy and teal values, from the approved HireFlow design. Components must
+ * use the semantic names (bg-primary, text-muted-foreground), never a palette
+ * color such as bg-teal-700.
+ *
+ * shadcn/ui uses "accent" for the pale hover and selection background, so the
+ * design's solid teal is accent-foreground here.
  */
 :root {
   color-scheme: light;
-  --radius: 0.5rem;
+  /* Panels 10px. Controls are 4px less: see --radius-md in globals.css. */
+  --radius: 0.625rem;
 
   /* Surfaces and text */
-  --background: var(--color-slate-50);
-  --foreground: var(--color-slate-900);
-  --card: var(--color-white);
-  --card-foreground: var(--color-slate-900);
-  --popover: var(--color-white);
-  --popover-foreground: var(--color-slate-900);
-  --muted: var(--color-slate-100);
-  --muted-foreground: var(--color-slate-600);
+  --background: #f8fafc;
+  --foreground: #1e293b;
+  --card: #ffffff;
+  --card-foreground: #1e293b;
+  --popover: #ffffff;
+  --popover-foreground: #1e293b;
+  --muted: #f8fafc;
+  /* Not on teal tints: contrast falls below 4.5:1 there. */
+  --muted-foreground: #64748b;
+  --nav-foreground: #475569;
 
-  /* Navy: primary actions */
-  --primary: var(--color-blue-950);
-  --primary-foreground: var(--color-white);
-  --secondary: var(--color-slate-100);
-  --secondary-foreground: var(--color-slate-800);
+  /* Navy: brand, primary actions and keyboard focus */
+  --primary: #1e3a5f;
+  --primary-foreground: #ffffff;
+  --primary-soft: #c9d3df;
+  --secondary: #f8fafc;
+  --secondary-foreground: #1e293b;
+  --ring: #1e3a5f;
 
-  /* Teal: highlights, focus and success */
-  --accent: var(--color-teal-50);
-  --accent-foreground: var(--color-teal-800);
-  --success: var(--color-teal-700);
-  --ring: var(--color-teal-600);
+  /* Teal: selection, secondary actions and links */
+  --accent: #e6f3f1;
+  --accent-foreground: #0f766e;
+  --accent-hover: #0b5a54;
+  --accent-border: #9ccbc5;
+  --row-selected: #f1f8f7;
+  --source-highlight: #cfe8e4;
+  --success: #0f766e;
 
+  /* Evidence states. Each also has its own fill pattern and a text label. */
+  --evidence-supported: #0f766e;
+  --evidence-partial: #3b82f6;
+  --evidence-partial-soft: #d6e5fd;
+  --evidence-unclear: #d99a24;
+  --evidence-unclear-soft: #f6e3bd;
+  --evidence-missing: #64748b;
+
+  /* Amber is too light for text, so warnings are written in warning-foreground. */
+  --warning: #d99a24;
+  --warning-foreground: #85500b;
+  /* For system errors only, never for evidence. */
   --destructive: var(--color-red-700);
-  --border: var(--color-slate-200);
-  --input: var(--color-slate-300);
+
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --border-upload: #94a3b8;
 }
