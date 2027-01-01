@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+
+# Environment files and credentials (only *.example placeholders are tracked)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+.npmrc
+.vercel/
+
+# Build output and generated code
+dist/
+build/
+out/
+.next/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+apps/api/src/generated/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+.pglite/
+postgres-data/
+
+# Uploaded documents. Never commit real candidate records.
+uploads/
+storage/
+
+# Test output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# Logs
+logs/
+*.log
+
+# Editor, OS and local agent settings
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.claude/settings.local.json

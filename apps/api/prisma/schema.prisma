@@ -1,0 +1,500 @@
+// HireFlow AI relational schema (PostgreSQL on Supabase).
+//
+// Workspace isolation: every table carries workspaceId, and relations between
+// tables use composite keys such as (jobId, workspaceId). PostgreSQL therefore
+// rejects a row that points at another workspace's data.
+//
+// Enum values match @hireflow/shared exactly. test/prisma-enums.test.ts checks this.
+// Coordinate changes: both developers depend on this file.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum JobStatus {
+  DRAFT
+  ANALYZING
+  READY
+  FAILED
+  ARCHIVED
+}
+
+enum RequirementCategory {
+  SKILL
+  EXPERIENCE
+  EDUCATION
+  CERTIFICATION
+  RESPONSIBILITY
+  OTHER
+}
+
+enum RequirementImportance {
+  REQUIRED
+  PREFERRED
+}
+
+/// Document processing only. Not a hiring outcome.
+enum CandidateStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum SourceDocumentKind {
+  JOB_DESCRIPTION
+  RESUME
+}
+
+enum SourceDocumentStatus {
+  UPLOADED
+  PROCESSING
+  READY
+  FAILED
+}
+
+/// "missing" means no evidence yet, not that the ability is absent.
+/// Conflicts are a separate flag on the evidence, not a state.
+enum EvidenceState {
+  supported
+  partial
+  unclear
+  missing
+}
+
+/// Human review of a proposal. Unrelated to EvidenceState.
+enum ReviewStatus {
+  proposed
+  approved
+  rejected
+}
+
+enum SourceType {
+  resume
+  interview_note
+}
+
+enum EvidenceOrigin {
+  LEDGER_CREATED
+  RESUME_MAPPING
+  INTERVIEW_UPDATE
+  RECRUITER_EDIT
+}
+
+enum InterviewSessionStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum InterviewQuestionKind {
+  INITIAL
+  FOLLOW_UP
+}
+
+enum AuditActorType {
+  RECRUITER
+  AGENT
+  SYSTEM
+}
+
+enum AuditAction {
+  JOB_CREATED
+  JOB_ANALYZED
+  DOCUMENT_UPLOADED
+  CANDIDATE_CREATED
+  CANDIDATE_UPDATED
+  CANDIDATE_DELETED
+  LEDGER_CREATED
+  EVIDENCE_PROPOSED
+  EVIDENCE_PROPOSAL_APPROVED
+  EVIDENCE_PROPOSAL_REJECTED
+  INTERVIEW_CREATED
+  QUESTIONS_GENERATED
+  NOTE_ADDED
+  REPORT_GENERATED
+  CANDIDATES_QUERIED
+}
+
+enum AuditEntityType {
+  JOB
+  CANDIDATE
+  SOURCE_DOCUMENT
+  EVIDENCE_LEDGER
+  EVIDENCE_ITEM
+  EVIDENCE_PROPOSAL
+  INTERVIEW_SESSION
+  INTERVIEW_NOTE
+  EVALUATION_REPORT
+}
+
+model Workspace {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(120)
+  slug      String   @unique @db.VarChar(60)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  jobs        Job[]
+  candidates  Candidate[]
+  auditEvents AuditEvent[]
+
+  @@map("workspaces")
+}
+
+model Job {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @map("workspace_id") @db.Uuid
+  title       String    @db.VarChar(200)
+  department  String?   @db.VarChar(120)
+  location    String?   @db.VarChar(120)
+  description String
+  status      JobStatus @default(DRAFT)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workspace    Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  requirements JobRequirement[]
+  documents    SourceDocument[]
+  ledgers      EvidenceLedger[]
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId, createdAt])
+  @@map("jobs")
+}
+
+model JobRequirement {
+  id            String                @id @default(uuid()) @db.Uuid
+  workspaceId   String                @map("workspace_id") @db.Uuid
+  jobId         String                @map("job_id") @db.Uuid
+  label         String                @db.VarChar(200)
+  description   String
+  category      RequirementCategory
+  importance    RequirementImportance
+  position      Int
+  sourceExcerpt String                @map("source_excerpt")
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  job              Job                 @relation(fields: [jobId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  evidence         EvidenceItem[]
+  questions        InterviewQuestion[]
+  sourceReferences SourceReference[]
+
+  @@unique([id, workspaceId])
+  @@unique([jobId, position])
+  @@map("job_requirements")
+}
+
+model Candidate {
+  id          String          @id @default(uuid()) @db.Uuid
+  workspaceId String          @map("workspace_id") @db.Uuid
+  displayName String          @map("display_name") @db.VarChar(200)
+  email       String?         @db.VarChar(320)
+  phone       String?         @db.VarChar(40)
+  status      CandidateStatus @default(PROCESSING)
+  /// CandidateProfileSchema. Validate with Zod on every read and write.
+  profile     Json?
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  documents        SourceDocument[]
+  ledgers          EvidenceLedger[]
+  sourceReferences SourceReference[]
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId, createdAt])
+  @@map("candidates")
+}
+
+model SourceDocument {
+  id            String               @id @default(uuid()) @db.Uuid
+  workspaceId   String               @map("workspace_id") @db.Uuid
+  kind          SourceDocumentKind
+  /// Set for job descriptions. A check constraint enforces exactly one owner.
+  jobId         String?              @map("job_id") @db.Uuid
+  /// Set for resumes.
+  candidateId   String?              @map("candidate_id") @db.Uuid
+  fileName      String               @map("file_name") @db.VarChar(255)
+  mimeType      String               @map("mime_type") @db.VarChar(120)
+  sizeBytes     Int                  @map("size_bytes")
+  sha256        String               @db.Char(64)
+  /// Key in the private Supabase bucket. Server only: never return it from the API.
+  storagePath   String               @unique @map("storage_path")
+  /// Source of truth for passage verification. Server only.
+  extractedText String?              @map("extracted_text")
+  status        SourceDocumentStatus @default(UPLOADED)
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  job       Job?       @relation(fields: [jobId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  candidate Candidate? @relation(fields: [candidateId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  sourceReferences SourceReference[]
+
+  /// Lets a source reference prove that the document belongs to its candidate.
+  @@unique([id, candidateId, workspaceId])
+  @@index([workspaceId, sha256])
+  @@index([candidateId])
+  @@index([jobId])
+  @@map("source_documents")
+}
+
+/// A verified passage from a resume or an interview note. Immutable. Evidence,
+/// revisions and proposals point here through sourceReferenceIds, and a trigger
+/// checks that the IDs exist for the same candidate and requirement.
+model SourceReference {
+  id               String     @id @default(uuid()) @db.Uuid
+  workspaceId      String     @map("workspace_id") @db.Uuid
+  candidateId      String     @map("candidate_id") @db.Uuid
+  requirementId    String     @map("requirement_id") @db.Uuid
+  sourceType       SourceType @map("source_type")
+  /// Set for resumes. A check constraint ties it to sourceType.
+  sourceDocumentId String?    @map("source_document_id") @db.Uuid
+  /// Set for interview notes.
+  interviewNoteId  String?    @map("interview_note_id") @db.Uuid
+  page             Int?
+  section          String?    @db.VarChar(200)
+  passage          String
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  candidate      Candidate       @relation(fields: [candidateId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  requirement    JobRequirement  @relation(fields: [requirementId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  // NoAction: a cited source cannot be deleted alone, only with its candidate or job.
+  sourceDocument SourceDocument? @relation(fields: [sourceDocumentId, candidateId, workspaceId], references: [id, candidateId, workspaceId], onDelete: NoAction, onUpdate: NoAction)
+  interviewNote  InterviewNote?  @relation(fields: [interviewNoteId, workspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([candidateId, requirementId])
+  @@index([requirementId])
+  @@index([sourceDocumentId])
+  @@index([interviewNoteId])
+  @@map("source_references")
+}
+
+/// Joins a candidate to a job and holds the approved evidence for that pair.
+model EvidenceLedger {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  jobId       String   @map("job_id") @db.Uuid
+  candidateId String   @map("candidate_id") @db.Uuid
+  /// Increases with every approved change.
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  job       Job                @relation(fields: [jobId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  candidate Candidate          @relation(fields: [candidateId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  items     EvidenceItem[]
+  sessions  InterviewSession[]
+
+  @@unique([id, workspaceId])
+  @@unique([id, candidateId, workspaceId])
+  @@unique([jobId, candidateId])
+  @@index([candidateId])
+  @@map("evidence_ledgers")
+}
+
+/// Approved evidence for one requirement. Starts as "missing" at revision 1.
+/// A trigger rejects any update that does not match an approved proposal.
+model EvidenceItem {
+  id                  String         @id @default(uuid()) @db.Uuid
+  workspaceId         String         @map("workspace_id") @db.Uuid
+  ledgerId            String         @map("ledger_id") @db.Uuid
+  candidateId         String         @map("candidate_id") @db.Uuid
+  requirementId       String         @map("requirement_id") @db.Uuid
+  /// Equals the newest EvidenceRevision.
+  revision            Int            @default(1)
+  state               EvidenceState  @default(missing)
+  summary             String
+  hasConflict         Boolean        @default(false) @map("has_conflict")
+  conflictExplanation String?        @map("conflict_explanation")
+  sourceReferenceIds  String[]       @default([]) @map("source_reference_ids") @db.Uuid
+  origin              EvidenceOrigin @default(LEDGER_CREATED)
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  ledger      EvidenceLedger           @relation(fields: [ledgerId, candidateId, workspaceId], references: [id, candidateId, workspaceId], onDelete: Cascade)
+  requirement JobRequirement           @relation(fields: [requirementId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  revisions   EvidenceRevision[]
+  proposals   EvidenceChangeProposal[]
+
+  @@unique([id, workspaceId])
+  /// Lets a proposal prove that its ledger, candidate and requirement match the item.
+  @@unique([id, ledgerId, candidateId, requirementId, workspaceId])
+  @@unique([ledgerId, requirementId])
+  @@index([requirementId])
+  @@map("evidence_items")
+}
+
+/// Append-only history. A trigger rejects updates.
+model EvidenceRevision {
+  id                  String         @id @default(uuid()) @db.Uuid
+  workspaceId         String         @map("workspace_id") @db.Uuid
+  evidenceItemId      String         @map("evidence_item_id") @db.Uuid
+  revision            Int
+  state               EvidenceState
+  summary             String
+  hasConflict         Boolean        @default(false) @map("has_conflict")
+  conflictExplanation String?        @map("conflict_explanation")
+  sourceReferenceIds  String[]       @default([]) @map("source_reference_ids") @db.Uuid
+  origin              EvidenceOrigin
+  reason              String
+  /// Null only for revision 1. Unique, so a proposal can be applied only once.
+  proposalId          String?        @unique @map("proposal_id") @db.Uuid
+  approvedBy          String?        @map("approved_by") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  evidenceItem EvidenceItem            @relation(fields: [evidenceItemId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  proposal     EvidenceChangeProposal? @relation(fields: [proposalId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([evidenceItemId, revision])
+  @@map("evidence_revisions")
+}
+
+/// A suggested change that has no effect until a person approves it. A trigger
+/// freezes its content and allows it to be reviewed only once.
+model EvidenceChangeProposal {
+  id                          String         @id @default(uuid()) @db.Uuid
+  workspaceId                 String         @map("workspace_id") @db.Uuid
+  ledgerId                    String         @map("ledger_id") @db.Uuid
+  evidenceItemId              String         @map("evidence_item_id") @db.Uuid
+  candidateId                 String         @map("candidate_id") @db.Uuid
+  requirementId               String         @map("requirement_id") @db.Uuid
+  /// Approval fails when the item has moved past this revision.
+  baseRevision                Int            @map("base_revision")
+  baseLedgerVersion           Int            @map("base_ledger_version")
+  existingState               EvidenceState  @map("existing_state")
+  proposedState               EvidenceState  @map("proposed_state")
+  proposedSummary             String         @map("proposed_summary")
+  proposedHasConflict         Boolean        @default(false) @map("proposed_has_conflict")
+  proposedConflictExplanation String?        @map("proposed_conflict_explanation")
+  sourceReferenceIds          String[]       @default([]) @map("source_reference_ids") @db.Uuid
+  reason                      String
+  origin                      EvidenceOrigin
+  proposedAt                  DateTime       @default(now()) @map("proposed_at") @db.Timestamptz(3)
+  reviewStatus                ReviewStatus   @default(proposed) @map("review_status")
+  /// The signed-in user. No foreign key until user accounts exist.
+  reviewerId                  String?        @map("reviewer_id") @db.Uuid
+  reviewedAt                  DateTime?      @map("reviewed_at") @db.Timestamptz(3)
+  reviewerExplanation         String?        @map("reviewer_explanation")
+
+  evidenceItem EvidenceItem      @relation(fields: [evidenceItemId, ledgerId, candidateId, requirementId, workspaceId], references: [id, ledgerId, candidateId, requirementId, workspaceId], onDelete: Cascade)
+  revision     EvidenceRevision?
+
+  @@index([workspaceId, reviewStatus, proposedAt])
+  @@index([evidenceItemId])
+  @@index([candidateId])
+  @@map("evidence_change_proposals")
+}
+
+/// The job and candidate come from the ledger, so they cannot disagree with it.
+model InterviewSession {
+  id          String                 @id @default(uuid()) @db.Uuid
+  workspaceId String                 @map("workspace_id") @db.Uuid
+  ledgerId    String                 @map("ledger_id") @db.Uuid
+  title       String                 @db.VarChar(200)
+  status      InterviewSessionStatus @default(PLANNED)
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  ledger    EvidenceLedger      @relation(fields: [ledgerId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  questions InterviewQuestion[]
+  notes     InterviewNote[]
+  reports   EvaluationReport[]
+
+  @@unique([id, workspaceId])
+  @@index([ledgerId])
+  @@map("interview_sessions")
+}
+
+model InterviewQuestion {
+  id            String                @id @default(uuid()) @db.Uuid
+  workspaceId   String                @map("workspace_id") @db.Uuid
+  sessionId     String                @map("session_id") @db.Uuid
+  requirementId String                @map("requirement_id") @db.Uuid
+  kind          InterviewQuestionKind
+  /// The note that prompted a follow-up. A check constraint ties it to kind.
+  triggerNoteId String?               @map("trigger_note_id") @db.Uuid
+  text          String
+  rationale     String
+  position      Int
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  session     InterviewSession @relation(fields: [sessionId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  requirement JobRequirement   @relation(fields: [requirementId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  triggerNote InterviewNote?   @relation("FollowUpTrigger", fields: [triggerNoteId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  answers     InterviewNote[]  @relation("QuestionNotes")
+
+  @@unique([id, workspaceId])
+  @@unique([sessionId, position])
+  @@index([requirementId])
+  @@index([triggerNoteId])
+  @@map("interview_questions")
+}
+
+/// Immutable, because evidence quotes it. A trigger rejects updates.
+model InterviewNote {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  sessionId   String   @map("session_id") @db.Uuid
+  questionId  String?  @map("question_id") @db.Uuid
+  text        String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  session   InterviewSession    @relation(fields: [sessionId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  question  InterviewQuestion?  @relation("QuestionNotes", fields: [questionId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  followUps InterviewQuestion[] @relation("FollowUpTrigger")
+
+  sourceReferences SourceReference[]
+
+  @@unique([id, workspaceId])
+  @@index([sessionId, createdAt])
+  @@index([questionId])
+  @@map("interview_notes")
+}
+
+model EvaluationReport {
+  id            String   @id @default(uuid()) @db.Uuid
+  workspaceId   String   @map("workspace_id") @db.Uuid
+  sessionId     String   @map("session_id") @db.Uuid
+  ledgerVersion Int      @map("ledger_version")
+  summary       String
+  /// EvaluationReportSchema.requirements. A snapshot of approved evidence.
+  requirements  Json
+  openQuestions String[] @map("open_questions")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  session InterviewSession @relation(fields: [sessionId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("evaluation_reports")
+}
+
+/// Append-only. entityId has no foreign key, so events outlive deleted records.
+model AuditEvent {
+  id          String          @id @default(uuid()) @db.Uuid
+  workspaceId String          @map("workspace_id") @db.Uuid
+  actorType   AuditActorType  @map("actor_type")
+  actorId     String?         @map("actor_id") @db.Uuid
+  actorName   String?         @map("actor_name") @db.VarChar(120)
+  action      AuditAction
+  entityType  AuditEntityType @map("entity_type")
+  entityId    String?         @map("entity_id") @db.Uuid
+  /// Must not contain candidate personal data.
+  summary     String          @db.VarChar(500)
+  requestId   String?         @map("request_id") @db.VarChar(128)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, entityType, entityId])
+  @@map("audit_events")
+}

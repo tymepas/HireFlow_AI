@@ -1,0 +1,565 @@
+import { z } from "zod";
+import { AuditEntityTypeSchema, AuditEventSchema } from "../schemas/audit.js";
+import { CandidateSchema } from "../schemas/candidate.js";
+import { boundedText, IdSchema, pageOf, PaginationQuerySchema } from "../schemas/common.js";
+import {
+  EvidenceDraftSchema,
+  EvidenceItemSchema,
+  EvidenceLedgerSchema,
+  EvidenceRevisionSchema,
+} from "../schemas/evidence.js";
+import {
+  InterviewNoteSchema,
+  InterviewQuestionSchema,
+  InterviewSessionSchema,
+} from "../schemas/interview.js";
+import { JobRequirementSchema, JobSchema } from "../schemas/job.js";
+import { EvidenceChangeProposalSchema, ReviewStatusSchema } from "../schemas/proposal.js";
+import { EvaluationReportSchema } from "../schemas/report.js";
+import { SourceDocumentSchema, SourcePassageSchema } from "../schemas/source.js";
+import { defineEndpoint } from "./define.js";
+
+// --- Request and response bodies ------------------------------------------------
+
+export const HealthResponseSchema = z.object({
+  status: z.literal("ok"),
+  service: z.literal("hireflow-api"),
+  aiMode: z.enum(["mock", "live"]),
+  /** Whether a connection string is set. It does not prove the database is reachable. */
+  databaseConfigured: z.boolean(),
+  timestamp: z.iso.datetime(),
+});
+export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+export const CreateJobRequestSchema = z.strictObject({
+  title: boundedText(200),
+  department: boundedText(120).nullable().default(null),
+  location: boundedText(120).nullable().default(null),
+  description: boundedText(50_000),
+});
+export type CreateJobRequest = z.infer<typeof CreateJobRequestSchema>;
+
+export const JobDetailSchema = z.object({
+  job: JobSchema,
+  requirements: z.array(JobRequirementSchema),
+});
+export type JobDetail = z.infer<typeof JobDetailSchema>;
+
+/** Each file succeeds or fails independently. */
+export const ResumeUploadResponseSchema = z.object({
+  results: z.array(
+    z.discriminatedUnion("outcome", [
+      z.object({
+        outcome: z.literal("ACCEPTED"),
+        fileName: z.string(),
+        candidate: CandidateSchema,
+        document: SourceDocumentSchema,
+      }),
+      z.object({
+        outcome: z.literal("REJECTED"),
+        fileName: z.string(),
+        reason: z.enum(["UNSUPPORTED_TYPE", "TOO_LARGE", "UNREADABLE", "DUPLICATE"]),
+      }),
+    ]),
+  ),
+});
+export type ResumeUploadResponse = z.infer<typeof ResumeUploadResponseSchema>;
+
+export const CandidateDetailSchema = z.object({
+  candidate: CandidateSchema,
+  documents: z.array(SourceDocumentSchema),
+});
+export type CandidateDetail = z.infer<typeof CandidateDetailSchema>;
+
+export const UpdateCandidateRequestSchema = z
+  .strictObject({
+    displayName: boundedText(200).optional(),
+    email: z.email().nullable().optional(),
+    phone: boundedText(40).nullable().optional(),
+  })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    message: "Provide at least one field to update",
+  });
+export type UpdateCandidateRequest = z.infer<typeof UpdateCandidateRequestSchema>;
+
+/** A recruiter's own correction. It goes through the same review as an AI proposal. */
+export const CreateProposalRequestSchema = EvidenceDraftSchema.safeExtend({
+  /** The item revision the client last read. A mismatch returns 409 CONFLICT. */
+  expectedRevision: z.number().int().positive(),
+});
+export type CreateProposalRequest = z.infer<typeof CreateProposalRequestSchema>;
+
+/** There is no reviewer field on purpose: the reviewer is the signed-in user. */
+export const ReviewProposalRequestSchema = z.strictObject({
+  explanation: boundedText(1_000).nullable().default(null),
+});
+export type ReviewProposalRequest = z.infer<typeof ReviewProposalRequestSchema>;
+
+export const ApproveProposalResponseSchema = z.object({
+  proposal: EvidenceChangeProposalSchema,
+  item: EvidenceItemSchema,
+  ledgerVersion: z.number().int().positive(),
+});
+export type ApproveProposalResponse = z.infer<typeof ApproveProposalResponseSchema>;
+
+export const CreateInterviewRequestSchema = z.strictObject({
+  jobId: IdSchema,
+  candidateId: IdSchema,
+  title: boundedText(200),
+});
+export type CreateInterviewRequest = z.infer<typeof CreateInterviewRequestSchema>;
+
+export const InterviewDetailSchema = z.object({
+  session: InterviewSessionSchema,
+  questions: z.array(InterviewQuestionSchema),
+  notes: z.array(InterviewNoteSchema),
+});
+export type InterviewDetail = z.infer<typeof InterviewDetailSchema>;
+
+export const GenerateQuestionsRequestSchema = z.strictObject({
+  count: z.number().int().min(1).max(15).default(6),
+});
+export type GenerateQuestionsRequest = z.infer<typeof GenerateQuestionsRequestSchema>;
+
+export const CreateNoteRequestSchema = z.strictObject({
+  questionId: IdSchema.nullable().default(null),
+  text: boundedText(10_000),
+});
+export type CreateNoteRequest = z.infer<typeof CreateNoteRequestSchema>;
+
+/** Used to turn notes into evidence proposals and to generate follow-ups. */
+export const NoteSelectionRequestSchema = z.strictObject({
+  noteIds: z.array(IdSchema).min(1).max(20),
+});
+export type NoteSelectionRequest = z.infer<typeof NoteSelectionRequestSchema>;
+
+export const ProposalListSchema = z.object({ proposals: z.array(EvidenceChangeProposalSchema) });
+export type ProposalList = z.infer<typeof ProposalListSchema>;
+
+/** The ledger is returned unchanged: mapping only creates proposals. */
+export const MapEvidenceResponseSchema = z.object({
+  ledger: EvidenceLedgerSchema,
+  ...ProposalListSchema.shape,
+});
+export type MapEvidenceResponse = z.infer<typeof MapEvidenceResponseSchema>;
+
+export const QuestionListSchema = z.object({ questions: z.array(InterviewQuestionSchema) });
+export type QuestionList = z.infer<typeof QuestionListSchema>;
+
+export const CandidateQueryRequestSchema = z.strictObject({
+  question: boundedText(1_000),
+  jobId: IdSchema.nullable().default(null),
+});
+export type CandidateQueryRequest = z.infer<typeof CandidateQueryRequestSchema>;
+
+/** Matches are ordered by display name. The order is not a ranking. */
+export const CandidateQueryResponseSchema = z.strictObject({
+  answer: boundedText(5_000),
+  matches: z.array(
+    z.strictObject({
+      candidateId: IdSchema,
+      displayName: z.string(),
+      explanation: boundedText(2_000),
+      sources: z.array(SourcePassageSchema).min(1),
+    }),
+  ),
+  /** What the answer could not cover, for example unprocessed resumes. */
+  limitations: z.array(boundedText(500)),
+});
+export type CandidateQueryResponse = z.infer<typeof CandidateQueryResponseSchema>;
+
+// --- Endpoints ------------------------------------------------------------------
+
+const jobParams = z.object({ jobId: IdSchema });
+const candidateParams = z.object({ candidateId: IdSchema });
+const jobCandidateParams = z.object({ jobId: IdSchema, candidateId: IdSchema });
+const evidenceParams = z.object({ evidenceItemId: IdSchema });
+const proposalParams = z.object({ proposalId: IdSchema });
+const sessionParams = z.object({ sessionId: IdSchema });
+const AI_ERRORS = ["NOT_FOUND", "AI_UNAVAILABLE", "AI_INVALID_OUTPUT"] as const;
+
+const REVIEW_ERRORS = [
+  "UNAUTHENTICATED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "PROPOSAL_ALREADY_REVIEWED",
+  "PROPOSAL_STALE",
+] as const;
+
+const none = { params: null, query: null, body: null, requestType: "none" } as const;
+const proposed = { status: "proposed", requiresWorkspace: true } as const;
+
+export const endpoints = {
+  getHealth: defineEndpoint({
+    ...none,
+    method: "GET",
+    path: "/health",
+    summary: "Report that the API process is running",
+    owner: "shared",
+    status: "implemented",
+    requiresWorkspace: false,
+    successStatus: 200,
+    response: HealthResponseSchema,
+    errors: [],
+  }),
+
+  createJob: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/jobs",
+    summary: "Create a job from a pasted description",
+    owner: "abhijit",
+    successStatus: 201,
+    requestType: "json",
+    body: CreateJobRequestSchema,
+    response: JobSchema,
+    errors: [],
+  }),
+  listJobs: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/jobs",
+    summary: "List jobs, newest first",
+    owner: "abhijit",
+    successStatus: 200,
+    query: PaginationQuerySchema,
+    response: pageOf(JobSchema),
+    errors: [],
+  }),
+  getJob: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/jobs/:jobId",
+    summary: "Get a job with its requirements",
+    owner: "abhijit",
+    successStatus: 200,
+    params: jobParams,
+    response: JobDetailSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  analyzeJob: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/jobs/:jobId/analyze",
+    summary: "Extract requirements. CONFLICT once evidence has been mapped against them",
+    owner: "abhijit",
+    successStatus: 200,
+    params: jobParams,
+    response: JobDetailSchema,
+    errors: [...AI_ERRORS, "CONFLICT"],
+  }),
+
+  uploadResumes: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/jobs/:jobId/resumes",
+    summary: "Upload resumes as multipart form data in the `files` field",
+    owner: "garvit",
+    successStatus: 201,
+    requestType: "multipart",
+    params: jobParams,
+    response: ResumeUploadResponseSchema,
+    errors: ["NOT_FOUND", "PAYLOAD_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE"],
+  }),
+  listCandidates: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/candidates",
+    summary: "List candidates, newest first, optionally for one job",
+    owner: "garvit",
+    successStatus: 200,
+    query: PaginationQuerySchema.extend({ jobId: IdSchema.optional() }),
+    response: pageOf(CandidateSchema),
+    errors: [],
+  }),
+  getCandidate: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/candidates/:candidateId",
+    summary: "Get a candidate with document metadata",
+    owner: "garvit",
+    successStatus: 200,
+    params: candidateParams,
+    response: CandidateDetailSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  updateCandidate: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "PATCH",
+    path: "/candidates/:candidateId",
+    summary: "Correct a candidate's contact details",
+    owner: "garvit",
+    successStatus: 200,
+    requestType: "json",
+    params: candidateParams,
+    body: UpdateCandidateRequestSchema,
+    response: CandidateSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  deleteCandidate: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "DELETE",
+    path: "/candidates/:candidateId",
+    summary: "Delete a candidate with all documents, evidence and interviews",
+    owner: "garvit",
+    successStatus: 204,
+    params: candidateParams,
+    response: null,
+    errors: ["NOT_FOUND"],
+  }),
+
+  mapEvidence: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/jobs/:jobId/candidates/:candidateId/evidence/map",
+    summary: "Propose evidence from resumes. CONFLICT until job and candidate are READY",
+    owner: "garvit",
+    successStatus: 200,
+    params: jobCandidateParams,
+    response: MapEvidenceResponseSchema,
+    errors: [...AI_ERRORS, "CONFLICT"],
+  }),
+  getLedger: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/jobs/:jobId/candidates/:candidateId/ledger",
+    summary: "Get the approved evidence ledger",
+    owner: "garvit",
+    successStatus: 200,
+    params: jobCandidateParams,
+    response: EvidenceLedgerSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  getEvidenceHistory: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/evidence/:evidenceItemId/history",
+    summary: "List every revision of an evidence item, oldest first",
+    owner: "garvit",
+    successStatus: 200,
+    params: evidenceParams,
+    response: z.object({ revisions: z.array(EvidenceRevisionSchema) }),
+    errors: ["NOT_FOUND"],
+  }),
+
+  createEvidenceProposal: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/evidence/:evidenceItemId/proposals",
+    summary: "Propose a recruiter's correction to one evidence item",
+    owner: "garvit",
+    successStatus: 201,
+    requestType: "json",
+    params: evidenceParams,
+    body: CreateProposalRequestSchema,
+    response: EvidenceChangeProposalSchema,
+    errors: ["UNAUTHENTICATED", "NOT_FOUND", "CONFLICT"],
+  }),
+  listEvidenceProposals: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/evidence-proposals",
+    summary: "List proposals, newest first, filtered by candidate, job or review status",
+    owner: "garvit",
+    successStatus: 200,
+    query: PaginationQuerySchema.extend({
+      candidateId: IdSchema.optional(),
+      jobId: IdSchema.optional(),
+      reviewStatus: ReviewStatusSchema.optional(),
+    }),
+    response: pageOf(EvidenceChangeProposalSchema),
+    errors: [],
+  }),
+  getEvidenceProposal: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/evidence-proposals/:proposalId",
+    summary: "Get one proposal with its source passages",
+    owner: "garvit",
+    successStatus: 200,
+    params: proposalParams,
+    response: EvidenceChangeProposalSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  approveEvidenceProposal: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/evidence-proposals/:proposalId/approve",
+    summary: "Apply a proposal to the ledger and record the revision, atomically",
+    owner: "garvit",
+    successStatus: 200,
+    requestType: "json",
+    params: proposalParams,
+    body: ReviewProposalRequestSchema,
+    response: ApproveProposalResponseSchema,
+    errors: REVIEW_ERRORS,
+  }),
+  rejectEvidenceProposal: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/evidence-proposals/:proposalId/reject",
+    summary: "Reject a proposal and leave the ledger unchanged. Works on stale proposals",
+    owner: "garvit",
+    successStatus: 200,
+    requestType: "json",
+    params: proposalParams,
+    body: ReviewProposalRequestSchema,
+    response: EvidenceChangeProposalSchema,
+    errors: ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "PROPOSAL_ALREADY_REVIEWED"],
+  }),
+
+  createInterview: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/interviews",
+    summary: "Create an interview session for a candidate and job",
+    owner: "abhijit",
+    successStatus: 201,
+    requestType: "json",
+    body: CreateInterviewRequestSchema,
+    response: InterviewSessionSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  getInterview: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/interviews/:sessionId",
+    summary: "Get a session with its questions and notes",
+    owner: "abhijit",
+    successStatus: 200,
+    params: sessionParams,
+    response: InterviewDetailSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  generateQuestions: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/interviews/:sessionId/questions",
+    summary: "Generate initial questions from gaps in the ledger",
+    owner: "abhijit",
+    successStatus: 201,
+    requestType: "json",
+    params: sessionParams,
+    body: GenerateQuestionsRequestSchema,
+    response: QuestionListSchema,
+    errors: AI_ERRORS,
+  }),
+  addNote: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/interviews/:sessionId/notes",
+    summary: "Add an immutable interview note",
+    owner: "abhijit",
+    successStatus: 201,
+    requestType: "json",
+    params: sessionParams,
+    body: CreateNoteRequestSchema,
+    response: InterviewNoteSchema,
+    errors: ["NOT_FOUND"],
+  }),
+  proposeEvidenceFromNotes: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/interviews/:sessionId/evidence-proposals",
+    summary: "Propose evidence changes from notes. The ledger does not change",
+    owner: "shared",
+    successStatus: 201,
+    requestType: "json",
+    params: sessionParams,
+    body: NoteSelectionRequestSchema,
+    response: ProposalListSchema,
+    errors: AI_ERRORS,
+  }),
+  generateFollowUps: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/interviews/:sessionId/follow-ups",
+    summary: "Generate follow-up questions from notes and the ledger",
+    owner: "abhijit",
+    successStatus: 201,
+    requestType: "json",
+    params: sessionParams,
+    body: NoteSelectionRequestSchema,
+    response: QuestionListSchema,
+    errors: AI_ERRORS,
+  }),
+
+  createReport: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/interviews/:sessionId/reports",
+    summary: "Generate a report from the current ledger version",
+    owner: "abhijit",
+    successStatus: 201,
+    params: sessionParams,
+    response: EvaluationReportSchema,
+    errors: AI_ERRORS,
+  }),
+  getReport: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/reports/:reportId",
+    summary: "Get a saved report",
+    owner: "abhijit",
+    successStatus: 200,
+    params: z.object({ reportId: IdSchema }),
+    response: EvaluationReportSchema,
+    errors: ["NOT_FOUND"],
+  }),
+
+  queryCandidates: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "POST",
+    path: "/candidate-queries",
+    summary: "Answer a question about the candidate pool with cited sources",
+    owner: "garvit",
+    successStatus: 200,
+    requestType: "json",
+    body: CandidateQueryRequestSchema,
+    response: CandidateQueryResponseSchema,
+    errors: AI_ERRORS,
+  }),
+  listAuditEvents: defineEndpoint({
+    ...none,
+    ...proposed,
+    method: "GET",
+    path: "/audit-events",
+    summary: "List audit events, newest first",
+    owner: "abhijit",
+    successStatus: 200,
+    query: PaginationQuerySchema.extend({
+      entityType: AuditEntityTypeSchema.optional(),
+      entityId: IdSchema.optional(),
+    }),
+    response: pageOf(AuditEventSchema),
+    errors: [],
+  }),
+} as const;
+
+export type EndpointName = keyof typeof endpoints;

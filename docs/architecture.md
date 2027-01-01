@@ -1,0 +1,93 @@
+# Architecture
+
+## System
+
+```mermaid
+flowchart LR
+  R[Recruiter] --> W["Web app<br/>Next.js on Vercel"]
+  W -->|"REST /api/v1"| A["API<br/>Express on Render"]
+  A --> O[Orchestrator]
+  O --> P{AI_MODE}
+  P -->|mock| M[Fixed synthetic output]
+  P -->|live| C[Anthropic API]
+  A --> D[("PostgreSQL<br/>Supabase")]
+  A --> S[("Private file storage<br/>Supabase")]
+  X["@hireflow/shared<br/>schemas and contracts"] -.-> W
+  X -.-> A
+```
+
+Only the API holds credentials. The browser never talks to Anthropic or Supabase. Hosting, Supabase and live Anthropic calls are designed for but not set up yet.
+
+## The evidence ledger
+
+The ledger holds one item per job requirement for a candidate. It contains only evidence that a person has approved.
+
+An item has one of four states. They describe the sources, not the person.
+
+| State | Meaning |
+| --- | --- |
+| `supported` | The sources directly support the requirement |
+| `partial` | The sources support part of it |
+| `unclear` | The sources mention it, but not clearly enough to interpret |
+| `missing` | No evidence yet. **This does not mean the candidate lacks the ability** |
+
+A conflict is separate from the state. When sources disagree, `hasConflict` is true, `conflictExplanation` says how, and at least two passages are cited.
+
+### Every change is a proposal
+
+```mermaid
+flowchart LR
+  A[Resume or interview note] --> B[Agent drafts]
+  B --> C{"Is each passage<br/>in the source?"}
+  C -->|no| X[Discarded]
+  C -->|yes| D[Proposal: proposed]
+  D --> E{A person reviews}
+  E -->|approve| F["Ledger item, history,<br/>version and audit event<br/>saved together"]
+  E -->|reject| G[Ledger unchanged]
+```
+
+- A new ledger starts with every item `missing`. The first resume mapping also creates proposals, so there is no path that skips review.
+- A recruiter's own correction uses the same path.
+- A proposal can be reviewed once. A second attempt returns `PROPOSAL_ALREADY_REVIEWED`.
+- A proposal is stale when **its own item** has changed since it was made. Approving it returns `PROPOSAL_STALE`, and it can still be rejected. Approving one item does not make proposals for other items stale, so several proposals from one interview can be approved in turn. Each proposal also records the ledger version it was based on.
+- History is append-only. Each revision names its proposal and approver.
+
+PostgreSQL enforces these rules too. A trigger rejects any ledger change that does not match an approved proposal, so a mistake in application code cannot bypass review.
+
+## AI design
+
+| Agent | Input | Output | Owner |
+| --- | --- | --- | --- |
+| JD Analyzer | Job description | Requirements with source excerpts | Abhijit |
+| Resume Intelligence | Resume text | Structured profile with passages | Garvit |
+| Evidence Mapping | Requirements, resumes, notes, current ledger | Evidence drafts, which become proposals | Garvit |
+| Interview Intelligence | Requirements, current ledger, notes | Initial or follow-up questions | Abhijit |
+
+Each agent is one model call with a strict Zod output schema. TypeScript controls the order of steps. There is no agent framework.
+
+All four are contracts with fixed mock output today. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, so mock output can always be labelled.
+
+`ANTHROPIC_MODEL` has no default. Pick a current model and check it with a small live test before relying on it. Models differ in which request options they accept.
+
+## Security boundaries
+
+| Risk | Safeguard | State |
+| --- | --- | --- |
+| Instructions hidden in a resume | Untrusted text is wrapped in random tags, and the rules sit in the system prompt | Helper ready. Each agent must use it |
+| Invented evidence | `verifyPassages` checks each passage against the stored text. Foreign keys and a trigger reject unknown references | Ready. The evidence service must call it |
+| AI changing the ledger | Proposals, human approval and a database trigger | Logic ready and tested |
+| Hiring recommendations | Strict schemas reject score, rank and decision fields | Working |
+| One workspace reading another's data | Composite foreign keys. Every query must filter by `workspaceId` | Database ready. Queries to follow |
+| Supabase's public REST API | Row level security is on for every table, with no policies | In the migration, not checked on Supabase |
+| Secrets in the browser or Git | Keys exist only in the API. `.gitignore` covers environment files | Working |
+| Personal data in logs | Logs hold IDs, route patterns and status codes. Unexpected error messages are left out | Working |
+| Large or malformed requests | 256 KB JSON limit and contract validation | Working |
+
+## Known limitations
+
+- **There is no sign-in.** The `x-workspace-id` header separates data but does not prove who is calling. Keep the API on synthetic data until this exists, and do not expose the approve and reject endpoints before then, because approval needs a verified person.
+- There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
+- Passage checks cover the text, not the page or section.
+- Scanned PDFs without a text layer need OCR, which is not planned.
+- Deleting a candidate must also delete their files from storage. The database cascade does not do that.
+- The full text of the official problem statement is not in this repository. Only its title is, in the README.

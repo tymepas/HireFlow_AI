@@ -1,0 +1,45 @@
+{
+  "name": "hireflow-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HireFlow AI - evidence-led candidate screening and interview intelligence.",
+  "packageManager": "npm@11.19.0",
+  "engines": {
+    "node": ">=24.11.0 <25",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "prepare:packages": "npm run build -w @hireflow/shared && npm run db:generate -w @hireflow/api",
+    "dev": "npm run prepare:packages && concurrently -k -n shared,api,web -c blue,green,magenta \"npm run dev -w @hireflow/shared\" \"npm run dev -w @hireflow/api\" \"npm run dev -w @hireflow/web\"",
+    "dev:api": "npm run prepare:packages && npm run dev -w @hireflow/api",
+    "dev:web": "npm run build -w @hireflow/shared && npm run dev -w @hireflow/web",
+    "lint": "npm run lint --workspaces",
+    "typecheck": "npm run prepare:packages && npm run typecheck --workspaces",
+    "test": "npm run prepare:packages && npm run test --workspaces",
+    "test:e2e": "npm run test:e2e -w @hireflow/web",
+    "verify:shared": "node scripts/verify-shared.mjs",
+    "build": "npm run prepare:packages && npm run build -w @hireflow/api && npm run build -w @hireflow/web",
+    "db:validate": "npm run db:validate -w @hireflow/api",
+    "db:generate": "npm run db:generate -w @hireflow/api"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "^3.22.6"
+    },
+    "prisma": {
+      "mysql2": "^3.27.0"
+    }
+  },
+  "allowScripts": {
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "esbuild@0.28.2": true
+  }
+}
