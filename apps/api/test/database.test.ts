@@ -1,54 +1,30 @@
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import type { EvidenceChangeProposal } from "@hireflow/shared";
+import type { PGlite } from "@electric-sql/pglite";
 import {
   approvedProposalFixture,
-  candidateFixture,
   fixtureIds,
-  interviewNoteFixture,
   interviewProposalFixture,
-  interviewQuestionFixtures,
-  interviewSessionFixture,
-  jobFixture,
   ledgerAfterInterviewFixture,
-  newLedgerFixture,
-  requirementFixtures,
-  resumeDocumentFixture,
   resumeProposalFixtures,
-  workspaceFixture,
 } from "@hireflow/shared/fixtures";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { approveProposal, rejectProposal } from "../src/repositories/evidence.repository.js";
-import { createPrismaClient } from "../src/repositories/prisma.js";
+import {
+  proposalRow,
+  seedFixtures,
+  startTestDatabase,
+  type TestDatabase,
+} from "./support/database.js";
+import { testUsers } from "./support/users.js";
 
 /**
- * Runs the real migration and Prisma client against in-process PostgreSQL
+ * Runs the real migrations and Prisma client against in-process PostgreSQL
  * (PGlite). No external database is used, so Supabase itself is not covered.
  * The tests share one database and run in order.
  */
-const migration = readFileSync(
-  new URL("../prisma/migrations/20270102000000_init/migration.sql", import.meta.url),
-  "utf8",
-);
-
+let database: TestDatabase;
 let db: PGlite;
-let server: PGLiteSocketServer;
 let prisma: PrismaClient;
-
-/** Maps the API shape to database columns. */
-const proposalRow = (proposal: EvidenceChangeProposal) => {
-  const { proposed, ...rest } = proposal;
-  return {
-    ...rest,
-    proposedState: proposed.state,
-    proposedSummary: proposed.summary,
-    proposedHasConflict: proposed.hasConflict,
-    proposedConflictExplanation: proposed.conflictExplanation,
-    sourceReferenceIds: proposed.sources.map((source) => source.id),
-  };
-};
 
 const review = (proposalId: string, explanation: string | null = null) => ({
   workspaceId: fixtureIds.workspace,
@@ -65,65 +41,12 @@ const getProposal = (id: string) =>
   prisma.evidenceChangeProposal.findUniqueOrThrow({ where: { id } });
 
 beforeAll(async () => {
-  db = await PGlite.create();
-  await db.exec(migration);
-  server = new PGLiteSocketServer({ db, host: "127.0.0.1", port: 0 });
-  await server.start();
-  // PGlite serves one connection at a time.
-  prisma = createPrismaClient(
-    `postgresql://postgres@${server.getServerConn()}/postgres?sslmode=disable`,
-    1,
-  );
-
-  await prisma.workspace.createMany({
-    data: [
-      workspaceFixture,
-      { id: fixtureIds.otherWorkspace, name: "Other", slug: "other-workspace" },
-    ],
-  });
-  await prisma.job.create({ data: jobFixture });
-  await prisma.jobRequirement.createMany({ data: requirementFixtures });
-  const { profile, ...candidate } = candidateFixture;
-  await prisma.candidate.create({ data: { ...candidate, profile: profile ?? undefined } });
-  await prisma.sourceDocument.create({
-    data: { ...resumeDocumentFixture, storagePath: "synthetic/resume.txt" },
-  });
-
-  const { items, ...ledger } = newLedgerFixture;
-  await prisma.evidenceLedger.create({ data: ledger });
-  await prisma.evidenceItem.createMany({
-    data: items.map(({ sources: _sources, ...item }) => item),
-  });
-  await prisma.evidenceRevision.createMany({
-    data: items.map(({ id, workspaceId, revision, state, summary, origin }) => ({
-      workspaceId,
-      evidenceItemId: id,
-      revision,
-      state,
-      summary,
-      origin,
-      reason: "Ledger created",
-    })),
-  });
-
-  const { jobId: _jobId, candidateId: _candidateId, ...session } = interviewSessionFixture;
-  await prisma.interviewSession.create({ data: session });
-  const [initialQuestion] = interviewQuestionFixtures;
-  if (initialQuestion) await prisma.interviewQuestion.create({ data: initialQuestion });
-  await prisma.interviewNote.create({ data: interviewNoteFixture });
-
-  const proposals = [...resumeProposalFixtures, interviewProposalFixture];
-  await prisma.sourceReference.createMany({
-    data: proposals.flatMap((proposal) => proposal.proposed.sources),
-  });
-  await prisma.evidenceChangeProposal.createMany({ data: proposals.map(proposalRow) });
+  database = await startTestDatabase();
+  ({ db, prisma } = database);
+  await seedFixtures(prisma);
 }, 60_000);
 
-afterAll(async () => {
-  await prisma?.$disconnect();
-  await server?.stop();
-  await db?.close();
-});
+afterAll(() => database?.stop());
 
 describe("reviewing proposals", () => {
   const { kubernetes } = fixtureIds.proposals;
@@ -267,6 +190,28 @@ describe("database rules", () => {
        VALUES (${Object.values(values).join(", ")})`,
     );
   };
+
+  it("rejects a proposal inserted as already approved", async () => {
+    await expect(
+      insertProposal({
+        review_status: "'approved'",
+        reviewer_id: `'${testUsers.recruiter.id}'`,
+        reviewed_at: "now()",
+      }),
+    ).rejects.toThrow(/must be open for review/);
+  });
+
+  it("rejects a review by someone outside the workspace", async () => {
+    await insertProposal({});
+    await expect(
+      db.query(
+        `UPDATE evidence_change_proposals
+         SET review_status = 'approved', reviewer_id = $1, reviewed_at = now()
+         WHERE review_status = 'proposed'`,
+        [testUsers.outsider.id],
+      ),
+    ).rejects.toThrow(/not a member of this workspace/);
+  });
 
   it("rejects proposal edits while it is open", async () => {
     await insertProposal({});

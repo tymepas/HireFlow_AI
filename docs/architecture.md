@@ -5,7 +5,9 @@
 ```mermaid
 flowchart LR
   R[Recruiter] --> W["Web app<br/>Next.js on Vercel"]
-  W -->|"REST /api/v1"| A["API<br/>Express on Render"]
+  W -->|"Sign in"| U["Supabase Auth"]
+  W -->|"REST /api/v1<br/>with access token"| A["API<br/>Express on Render"]
+  U -.->|"public signing keys"| A
   A --> O[Orchestrator]
   O --> P{AI_MODE}
   P -->|mock| M[Fixed synthetic output]
@@ -16,7 +18,7 @@ flowchart LR
   X -.-> A
 ```
 
-Only the API holds credentials. The browser never talks to Anthropic or Supabase. Hosting, Supabase and live Anthropic calls are designed for but not set up yet.
+Only the API holds secret credentials. The browser talks to Supabase for sign-in only, with a public key. All data goes through the API, which verifies the token and workspace membership on every request. See [auth.md](auth.md). Hosting, the Supabase project and live Anthropic calls are not set up yet.
 
 ## The evidence ledger
 
@@ -50,6 +52,7 @@ flowchart LR
 - A recruiter's own correction uses the same path.
 - A proposal can be reviewed once. A second attempt returns `PROPOSAL_ALREADY_REVIEWED`.
 - A proposal is stale when **its own item** has changed since it was made. Approving it returns `PROPOSAL_STALE`, and it can still be rejected. Approving one item does not make proposals for other items stale, so several proposals from one interview can be approved in turn. Each proposal also records the ledger version it was based on.
+- The reviewer is always the verified signed-in user, who must be a member of the workspace.
 - History is append-only. Each revision names its proposal and approver.
 
 PostgreSQL enforces these rules too. A trigger rejects any ledger change that does not match an approved proposal, so a mistake in application code cannot bypass review.
@@ -75,19 +78,22 @@ All four are contracts with fixed mock output today. In live mode the orchestrat
 | --- | --- | --- |
 | Instructions hidden in a resume | Untrusted text is wrapped in random tags, and the rules sit in the system prompt | Helper ready. Each agent must use it |
 | Invented evidence | `verifyPassages` checks each passage against the stored text. Foreign keys and a trigger reject unknown references | Ready. The evidence service must call it |
-| AI changing the ledger | Proposals, human approval and a database trigger | Logic ready and tested |
+| AI changing the ledger | Proposals, approval by a verified member and database triggers | Working |
+| Forged or stolen identity | Signature, issuer, audience and expiry checks on every token. The reviewer never comes from the request | Working. A stolen token works until it expires |
 | Hiring recommendations | Strict schemas reject score, rank and decision fields | Working |
-| One workspace reading another's data | Composite foreign keys. Every query must filter by `workspaceId` | Database ready. Queries to follow |
+| One workspace reading another's data | Membership check on every request, and composite foreign keys. Every query must filter by `workspaceId` | Working for the endpoints that exist |
 | Supabase's public REST API | Row level security is on for every table, with no policies | In the migration, not checked on Supabase |
-| Secrets in the browser or Git | Keys exist only in the API. `.gitignore` covers environment files | Working |
+| Secrets in the browser or Git | Keys exist only in the API. The web build stops if a public variable holds a Supabase secret key. `.gitignore` covers environment files | Working |
 | Personal data in logs | Logs hold IDs, route patterns and status codes. Unexpected error messages are left out | Working |
 | Large or malformed requests | 256 KB JSON limit and contract validation | Working |
 
 ## Known limitations
 
-- **There is no sign-in.** The `x-workspace-id` header separates data but does not prove who is calling. Keep the API on synthetic data until this exists, and do not expose the approve and reject endpoints before then, because approval needs a verified person.
+- **Sign-in has not run against a real Supabase project yet.** It is tested with a local stand-in.
+- Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
+- The database connection is encrypted, but the server's identity is checked only when `DATABASE_CA_CERT` is set.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
 - Passage checks cover the text, not the page or section.
 - Scanned PDFs without a text layer need OCR, which is not planned.
-- Deleting a candidate must also delete their files from storage. The database cascade does not do that.
+- Deleting a candidate must also delete their files from storage. The database cascade does not do that, so the delete endpoint must call `remove` in `document-storage.service.ts`.
 - The full text of the official problem statement is not in this repository. Only its title is, in the README.

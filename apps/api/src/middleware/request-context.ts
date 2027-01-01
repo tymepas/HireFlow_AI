@@ -8,8 +8,6 @@ declare global {
   namespace Express {
     interface Locals {
       requestId: string;
-      /** Set by requireWorkspace. */
-      workspaceId?: string;
     }
   }
 }

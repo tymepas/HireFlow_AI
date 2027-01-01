@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AuditEntityTypeSchema, AuditEventSchema } from "../schemas/audit.js";
+import { CurrentUserSchema } from "../schemas/auth.js";
 import { CandidateSchema } from "../schemas/candidate.js";
 import { boundedText, IdSchema, pageOf, PaginationQuerySchema } from "../schemas/common.js";
 import {
@@ -178,16 +179,11 @@ const proposalParams = z.object({ proposalId: IdSchema });
 const sessionParams = z.object({ sessionId: IdSchema });
 const AI_ERRORS = ["NOT_FOUND", "AI_UNAVAILABLE", "AI_INVALID_OUTPUT"] as const;
 
-const REVIEW_ERRORS = [
-  "UNAUTHENTICATED",
-  "FORBIDDEN",
-  "NOT_FOUND",
-  "PROPOSAL_ALREADY_REVIEWED",
-  "PROPOSAL_STALE",
-] as const;
+const REVIEW_ERRORS = ["NOT_FOUND", "PROPOSAL_ALREADY_REVIEWED", "PROPOSAL_STALE"] as const;
 
 const none = { params: null, query: null, body: null, requestType: "none" } as const;
-const proposed = { status: "proposed", requiresWorkspace: true } as const;
+const proposed = { status: "proposed", access: "workspace" } as const;
+const implemented = { status: "implemented", access: "workspace" } as const;
 
 export const endpoints = {
   getHealth: defineEndpoint({
@@ -197,9 +193,22 @@ export const endpoints = {
     summary: "Report that the API process is running",
     owner: "shared",
     status: "implemented",
-    requiresWorkspace: false,
+    access: "public",
     successStatus: 200,
     response: HealthResponseSchema,
+    errors: [],
+  }),
+
+  getCurrentUser: defineEndpoint({
+    ...none,
+    method: "GET",
+    path: "/me",
+    summary: "Get the signed-in user and their workspaces",
+    owner: "shared",
+    status: "implemented",
+    access: "user",
+    successStatus: 200,
+    response: CurrentUserSchema,
     errors: [],
   }),
 
@@ -366,11 +375,11 @@ export const endpoints = {
     params: evidenceParams,
     body: CreateProposalRequestSchema,
     response: EvidenceChangeProposalSchema,
-    errors: ["UNAUTHENTICATED", "NOT_FOUND", "CONFLICT"],
+    errors: ["NOT_FOUND", "CONFLICT"],
   }),
   listEvidenceProposals: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/evidence-proposals",
     summary: "List proposals, newest first, filtered by candidate, job or review status",
@@ -386,7 +395,7 @@ export const endpoints = {
   }),
   getEvidenceProposal: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/evidence-proposals/:proposalId",
     summary: "Get one proposal with its source passages",
@@ -398,7 +407,7 @@ export const endpoints = {
   }),
   approveEvidenceProposal: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/evidence-proposals/:proposalId/approve",
     summary: "Apply a proposal to the ledger and record the revision, atomically",
@@ -412,7 +421,7 @@ export const endpoints = {
   }),
   rejectEvidenceProposal: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/evidence-proposals/:proposalId/reject",
     summary: "Reject a proposal and leave the ledger unchanged. Works on stale proposals",
@@ -422,7 +431,7 @@ export const endpoints = {
     params: proposalParams,
     body: ReviewProposalRequestSchema,
     response: EvidenceChangeProposalSchema,
-    errors: ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "PROPOSAL_ALREADY_REVIEWED"],
+    errors: ["NOT_FOUND", "PROPOSAL_ALREADY_REVIEWED"],
   }),
 
   createInterview: defineEndpoint({

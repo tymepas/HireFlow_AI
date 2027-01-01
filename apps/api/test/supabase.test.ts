@@ -1,0 +1,101 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connectionConfig } from "../src/repositories/prisma.js";
+import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
+import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
+import { startTestDatabase, type TestDatabase } from "./support/database.js";
+import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
+import { testUsers } from "./support/users.js";
+
+const REF = "abcdefghijklmnopqrst";
+
+describe("project references", () => {
+  it("come from the API URL and both kinds of connection string", () => {
+    expect(projectRefFromUrl(`https://${REF}.supabase.co`)).toBe(REF);
+    const pooler = `postgresql://postgres.${REF}:pw@aws-0-x.pooler.supabase.com:5432/postgres`;
+    expect(projectRefFromDatabaseUrl(pooler)).toBe(REF);
+    expect(projectRefFromDatabaseUrl(`postgresql://postgres:pw@db.${REF}.supabase.co/postgres`)).toBe(
+      REF,
+    );
+    expect(projectRefFromDatabaseUrl("postgresql://postgres:pw@localhost/postgres")).toBeNull();
+  });
+});
+
+describe("database connections", () => {
+  const remote = "postgresql://u:p@db.example.com:5432/postgres?sslmode=disable&a=1";
+
+  it("always use TLS for a remote server, whatever the URL says", () => {
+    const config = connectionConfig(remote);
+    expect(config.ssl).toEqual({ rejectUnauthorized: false });
+    expect(config.connectionString).toBe("postgresql://u:p@db.example.com:5432/postgres?a=1");
+  });
+
+  it("verify the server when a certificate authority is given", () => {
+    expect(connectionConfig(remote, "CERT").ssl).toEqual({ ca: "CERT" });
+  });
+});
+
+describe("with the local stand-in", () => {
+  let supabase: FakeSupabase;
+  let database: TestDatabase;
+
+  beforeAll(async () => {
+    [supabase, database] = await Promise.all([startFakeSupabase([]), startTestDatabase()]);
+  }, 60_000);
+  afterAll(async () => {
+    await Promise.all([supabase?.stop(), database?.stop()]);
+  });
+
+  it("stores, reads and deletes a document without replacing an existing one", async () => {
+    const storage = createDocumentStorage(supabase.url, "sb_secret_test");
+    const path = documentPath({ workspaceId: "w", ownerId: "o", documentId: "d" });
+    const bytes = new TextEncoder().encode("Synthetic resume");
+
+    await storage.upload(path, bytes, "text/plain");
+    expect(await storage.download(path)).toEqual(bytes);
+    await expect(storage.upload(path, bytes, "text/plain")).rejects.toThrow(/Could not store/);
+    await storage.remove([path]);
+    await expect(storage.download(path)).rejects.toThrow(/Could not read/);
+    expect(await storage.describeBucket()).toEqual({ isPublic: false });
+  });
+
+  const run = async (script: string, args: string[] = []) => {
+    const cwd = fileURLToPath(new URL("..", import.meta.url));
+    const env = {
+      ...process.env,
+      NODE_ENV: "test",
+      SUPABASE_URL: supabase.url,
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
+      DATABASE_URL: database.databaseUrl,
+    };
+    return promisify(execFile)(
+      process.execPath,
+      ["--import", "tsx", `scripts/${script}.ts`, ...args],
+      { cwd, env },
+    ).catch((error: { stdout: string; stderr: string }) => error);
+  };
+
+  it("grants access more than once without harm", async () => {
+    const args = [testUsers.newcomer.id, "demo", "Demo workspace"];
+    for (let i = 0; i < 2; i += 1) {
+      expect((await run("grant-access", args)).stdout).toContain('can now use workspace "demo"');
+    }
+    const members = await database.db.query("SELECT * FROM workspace_members");
+    expect(members.rows).toHaveLength(1);
+    expect((await run("grant-access", ["not-an-id", "demo"])).stderr).toContain("Usage:");
+  }, 30_000);
+
+  it("reports problems with a project without printing secrets", async () => {
+    supabase.state.bucketPublic = true;
+    const { stdout } = await run("check-supabase");
+    expect(stdout).toContain("PASS  Sign-in uses asymmetric signing keys");
+    expect(stdout).toContain("FAIL  The bucket is private");
+    // The stand-in is not a Supabase project, and the tests apply the SQL directly.
+    expect(stdout).toContain("FAIL  DATABASE_URL and SUPABASE_URL point to the same project");
+    expect(stdout).toContain("FAIL  The tables were not created by HireFlow");
+    expect(stdout).not.toContain("sb_secret_test");
+    expect(stdout).not.toContain(database.databaseUrl);
+  }, 30_000);
+});

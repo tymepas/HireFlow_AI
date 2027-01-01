@@ -5,7 +5,7 @@ import helmet from "helmet";
 import type { Logger } from "pino";
 import { errorHandler, notFound } from "./middleware/error-handler.js";
 import { requestContext } from "./middleware/request-context.js";
-import { createApiRouter } from "./routes/index.js";
+import { createApiRouter, type Backend } from "./routes/index.js";
 import type { Env } from "./schemas/env.js";
 
 /** Large enough for a 50,000-character job description, small enough to limit abuse. */
@@ -14,11 +14,18 @@ export const JSON_BODY_LIMIT = "256kb";
 export interface AppDependencies {
   env: Env;
   logger: Logger;
+  /** Undefined when Supabase or the database is not configured. */
+  backend?: Backend;
   /** Tests can supply their own routes. */
   router?: Router;
 }
 
-export function createApp({ env, logger, router = createApiRouter(env) }: AppDependencies): Express {
+export function createApp({
+  env,
+  logger,
+  backend,
+  router = createApiRouter(env, backend),
+}: AppDependencies): Express {
   const app = express();
   app.disable("x-powered-by");
 
@@ -28,7 +35,7 @@ export function createApp({ env, logger, router = createApiRouter(env) }: AppDep
     cors({
       origin: env.CORS_ORIGINS,
       methods: ["GET", "POST", "PATCH", "DELETE"],
-      allowedHeaders: ["content-type", WORKSPACE_HEADER, REQUEST_ID_HEADER],
+      allowedHeaders: ["authorization", "content-type", WORKSPACE_HEADER, REQUEST_ID_HEADER],
       exposedHeaders: [REQUEST_ID_HEADER],
       maxAge: 600,
     }),

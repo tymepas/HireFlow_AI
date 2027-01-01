@@ -1,3 +1,4 @@
+import type { ReviewStatus } from "@hireflow/shared";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
 
@@ -102,3 +103,37 @@ export const approveProposal = (prisma: PrismaClient, review: ProposalReview) =>
 /** Closes a proposal without touching the ledger. Works on stale proposals too. */
 export const rejectProposal = (prisma: PrismaClient, review: ProposalReview) =>
   prisma.$transaction((tx) => recordReview(tx, review, "rejected"));
+
+export const findProposal = (prisma: PrismaClient, workspaceId: string, proposalId: string) =>
+  prisma.evidenceChangeProposal.findFirst({ where: { id: proposalId, workspaceId } });
+
+export interface ProposalFilter {
+  take: number;
+  cursor?: string | undefined;
+  candidateId?: string | undefined;
+  jobId?: string | undefined;
+  reviewStatus?: ReviewStatus | undefined;
+}
+
+/** Newest first. An unknown cursor, or one from another workspace, gives an empty page. */
+export const findProposals = (
+  prisma: PrismaClient,
+  workspaceId: string,
+  { take, cursor, candidateId, jobId, reviewStatus }: ProposalFilter,
+) =>
+  prisma.evidenceChangeProposal.findMany({
+    where: {
+      workspaceId,
+      ...(candidateId ? { candidateId } : {}),
+      ...(reviewStatus ? { reviewStatus } : {}),
+      ...(jobId ? { evidenceItem: { ledger: { jobId } } } : {}),
+    },
+    orderBy: [{ proposedAt: "desc" }, { id: "desc" }],
+    take,
+    ...(cursor ? { cursor: { id: cursor, workspaceId }, skip: 1 } : {}),
+  });
+
+export const findSourceReferences = (prisma: PrismaClient, workspaceId: string, ids: string[]) =>
+  ids.length === 0
+    ? Promise.resolve([])
+    : prisma.sourceReference.findMany({ where: { workspaceId, id: { in: ids } } });

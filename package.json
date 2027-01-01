@@ -21,10 +21,13 @@
     "typecheck": "npm run prepare:packages && npm run typecheck --workspaces",
     "test": "npm run prepare:packages && npm run test --workspaces",
     "test:e2e": "npm run test:e2e -w @hireflow/web",
+    "test:e2e:auth": "npm run test:e2e:auth -w @hireflow/web",
     "verify:shared": "node scripts/verify-shared.mjs",
     "build": "npm run prepare:packages && npm run build -w @hireflow/api && npm run build -w @hireflow/web",
     "db:validate": "npm run db:validate -w @hireflow/api",
-    "db:generate": "npm run db:generate -w @hireflow/api"
+    "db:generate": "npm run db:generate -w @hireflow/api",
+    "supabase:check": "npm run supabase:check -w @hireflow/api",
+    "access:grant": "npm run access:grant -w @hireflow/api"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

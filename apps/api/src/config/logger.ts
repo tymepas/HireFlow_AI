@@ -16,6 +16,8 @@ const REDACTED_KEYS = [
   "ANTHROPIC_API_KEY",
   "SUPABASE_SERVICE_ROLE_KEY",
   "DATABASE_URL",
+  "access_token",
+  "refresh_token",
   "email",
   "phone",
   "displayName",

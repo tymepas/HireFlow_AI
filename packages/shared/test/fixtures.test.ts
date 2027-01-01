@@ -5,6 +5,7 @@ import * as fixtures from "../src/fixtures/index.js";
 
 const cases: [string, z.ZodType, unknown][] = [
   ["workspace", shared.WorkspaceSchema, fixtures.workspaceFixture],
+  ["current user", shared.CurrentUserSchema, fixtures.currentUserFixture],
   ["job detail", shared.JobDetailSchema, fixtures.jobDetailFixture],
   ["candidate detail", shared.CandidateDetailSchema, fixtures.candidateDetailFixture],
   ["map evidence", shared.MapEvidenceResponseSchema, fixtures.mapEvidenceFixture],
