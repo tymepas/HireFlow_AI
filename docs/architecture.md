@@ -18,7 +18,7 @@ flowchart LR
   X -.-> A
 ```
 
-Only the API holds secret credentials. The browser talks to Supabase for sign-in only, with a public key. All data goes through the API, which verifies the token and workspace membership on every request. See [auth.md](auth.md). Hosting, the Supabase project and live Anthropic calls are not set up yet.
+Only the API holds secret credentials. The browser talks to Supabase for sign-in only, with a public key. All data goes through the API, which verifies the token and workspace membership on every request. See [auth.md](auth.md). A Supabase development project is in use. Hosting and live Anthropic calls are not set up yet.
 
 ## The evidence ledger
 
@@ -82,14 +82,13 @@ All four are contracts with fixed mock output today. In live mode the orchestrat
 | Forged or stolen identity | Signature, issuer, audience and expiry checks on every token. The reviewer never comes from the request | Working. A stolen token works until it expires |
 | Hiring recommendations | Strict schemas reject score, rank and decision fields | Working |
 | One workspace reading another's data | Membership check on every request, and composite foreign keys. Every query must filter by `workspaceId` | Working for the endpoints that exist |
-| Supabase's public REST API | Row level security is on for every table, with no policies | In the migration, not checked on Supabase |
+| Supabase's public REST API | Row level security is on for every table, with no policies | On for every HireFlow table in the development project |
 | Secrets in the browser or Git | Keys exist only in the API. The web build stops if a public variable holds a Supabase secret key. `.gitignore` covers environment files | Working |
 | Personal data in logs | Logs hold IDs, route patterns and status codes. Unexpected error messages are left out | Working |
 | Large or malformed requests | 256 KB JSON limit and contract validation | Working |
 
 ## Known limitations
 
-- **Sign-in has not run against a real Supabase project yet.** It is tested with a local stand-in.
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
 - The database connection is encrypted, but the server's identity is checked only when `DATABASE_CA_CERT` is set.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.

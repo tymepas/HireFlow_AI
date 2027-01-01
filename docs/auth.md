@@ -89,4 +89,4 @@ mount(endpoints.createJob, ({ workspaceId, user, body, requestId }) =>
 
 ## Tests
 
-`npm test` covers tokens, membership and reviews against a local stand-in that signs real ES256 tokens, with real PostgreSQL behaviour. `npm run test:e2e:auth` signs in through a browser. Neither contacts Supabase, so run `npm run supabase:check` against the real project as well.
+`npm test` covers tokens, membership and reviews against a local stand-in that signs real ES256 tokens, with real PostgreSQL behaviour. `npm run test:e2e:auth` signs in through a browser. Neither contacts Supabase, so run `npm run supabase:check` and `npm run supabase:verify-review` against the real project as well. See [supabase-setup.md](supabase-setup.md).

@@ -89,3 +89,13 @@ Run it once for each person. The first run creates the workspace. To remove some
 1. Run `npm run supabase:check` again. Everything should pass.
 2. Run `npm run dev` and open <http://localhost:3000/sign-in>.
 3. Sign in. You should see your email address and workspace.
+
+## 9. Test evidence review
+
+With the API running, name the **development** project to test:
+
+```powershell
+npm run supabase:verify-review <project-ref>
+```
+
+You sign in at a prompt, and the password stays hidden. The command adds the synthetic Asha Example records, reviews them through the API as you, and checks that forged, cross-workspace, duplicate and stale reviews are refused. It then deletes the records. The audit events stay, as they should, and hold no candidate data. Never run it on production.

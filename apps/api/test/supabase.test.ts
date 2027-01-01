@@ -1,11 +1,16 @@
 import { execFile } from "node:child_process";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTokenVerifier } from "../src/services/token-verifier.js";
+import { runReviewCheck } from "../scripts/review-check.js";
 import { connectionConfig } from "../src/repositories/prisma.js";
 import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
 import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
-import { startTestDatabase, type TestDatabase } from "./support/database.js";
+import { testApp } from "./helpers.js";
+import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
 import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
 import { testUsers } from "./support/users.js";
 
@@ -42,7 +47,10 @@ describe("with the local stand-in", () => {
   let database: TestDatabase;
 
   beforeAll(async () => {
-    [supabase, database] = await Promise.all([startFakeSupabase([]), startTestDatabase()]);
+    [supabase, database] = await Promise.all([
+      startFakeSupabase(Object.values(testUsers)),
+      startTestDatabase(),
+    ]);
   }, 60_000);
   afterAll(async () => {
     await Promise.all([supabase?.stop(), database?.stop()]);
@@ -87,6 +95,12 @@ describe("with the local stand-in", () => {
     expect((await run("grant-access", ["not-an-id", "demo"])).stderr).toContain("Usage:");
   }, 30_000);
 
+  it("refuses to write to a project that was not named", async () => {
+    const { stdout, stderr } = await run("verify-review", ["another-project"]);
+    expect(stderr).toMatch(/Fill in|Name the project/);
+    expect(stdout).not.toContain("Your HireFlow email");
+  });
+
   it("reports problems with a project without printing secrets", async () => {
     supabase.state.bucketPublic = true;
     const { stdout } = await run("check-supabase");
@@ -98,4 +112,41 @@ describe("with the local stand-in", () => {
     expect(stdout).not.toContain("sb_secret_test");
     expect(stdout).not.toContain(database.databaseUrl);
   }, 30_000);
+
+  // Last: it keeps a connection open, and the stand-in database serves one client.
+  it("reviews synthetic evidence through the API and cleans up after itself", async () => {
+    await seedFixtures(database.prisma);
+    const { app } = testApp({
+      env: { DATABASE_URL: database.databaseUrl },
+      backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
+    });
+    const { server, port } = await new Promise<{ server: Server; port: number }>((resolve) => {
+      const listening = app.listen(0, () =>
+        resolve({ server: listening, port: (listening.address() as AddressInfo).port }),
+      );
+    });
+    const counts = async () => [
+      await database.prisma.workspace.count(),
+      await database.prisma.job.count(),
+      await database.prisma.evidenceChangeProposal.count(),
+    ];
+    const before = await counts();
+    try {
+      const lines: string[] = [];
+      const { id, email } = testUsers.recruiter;
+      const failures = await runReviewCheck({
+        prisma: database.prisma,
+        apiUrl: `http://localhost:${port}`,
+        token: await supabase.signToken({ sub: id, email }),
+        userId: id,
+        log: (line) => void lines.push(line),
+      });
+      expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual([]);
+      expect(failures).toBe(0);
+      expect(lines).toContain("KEPT  4 audit events, which hold no candidate data");
+      expect(await counts()).toEqual(before);
+    } finally {
+      server.close();
+    }
+  }, 40_000);
 });

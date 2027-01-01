@@ -27,7 +27,8 @@
     "db:validate": "npm run db:validate -w @hireflow/api",
     "db:generate": "npm run db:generate -w @hireflow/api",
     "supabase:check": "npm run supabase:check -w @hireflow/api",
-    "access:grant": "npm run access:grant -w @hireflow/api"
+    "access:grant": "npm run access:grant -w @hireflow/api",
+    "supabase:verify-review": "npm run supabase:verify-review -w @hireflow/api"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

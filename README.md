@@ -14,7 +14,7 @@ The engineering foundation and sign-in are built. This is not a finished product
 - Six endpoints are implemented: health, the current user, and listing, reading, approving and rejecting evidence proposals. The others are proposed contracts, not completed features.
 - Nothing creates proposals yet, so there is nothing to review outside the tests.
 - The AI agents return fixed mock output.
-- Sign-in and data access are tested against a local stand-in, not yet against a real Supabase project.
+- Sign-in, workspace access and evidence review have been tested on a real Supabase development project, with synthetic data.
 - Live Anthropic calls have not been tested, and production deployment has not been started.
 
 | Area | State |
@@ -22,9 +22,9 @@ The engineering foundation and sign-in are built. This is not a finished product
 | Shared schemas, API contracts, synthetic fixtures | Working |
 | API server: health, validation, errors, logging, CORS | Working |
 | Landing page with API status | Working |
-| Sign-in, workspace membership, proposal review API | Working locally, not yet run on Supabase |
-| Database schema and migrations | Tested on in-process PostgreSQL, not on Supabase |
-| Private file storage | Code ready and tested locally. Nothing uses it yet |
+| Sign-in, workspace membership, proposal review API | Working, tested on a Supabase development project |
+| Database schema and migrations | Applied to a Supabase development project |
+| Private file storage | Bucket checked on Supabase. Uploads tested locally only, and nothing uses them yet |
 | Anthropic provider | Tested with a fake client, never called live |
 | Four AI agents | Contracts and fixed mock output only |
 | Jobs, candidates, ledger, interviews, reports, queries, audit | Contracts only: these endpoints return `501` |
@@ -71,6 +71,7 @@ Run these from the repository root.
 | `npm run test:e2e` | Runs browser tests against the production build. Run `npm run build` first |
 | `npm run test:e2e:auth` | Runs browser sign-in tests with a local stand-in for Supabase. Stop `npm run dev` first |
 | `npm run supabase:check` | Checks the configured Supabase project. Changes nothing |
+| `npm run supabase:verify-review` | Tests evidence review on a development project with synthetic records, then deletes them |
 | `npm run access:grant` | Gives a user access to a workspace. See [setup](docs/supabase-setup.md) |
 
 The `test:e2e` commands need a browser. To use the installed Microsoft Edge, run `$env:PLAYWRIGHT_CHANNEL = "msedge"` first. Otherwise run `npx playwright install chromium` once.
@@ -111,7 +112,7 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 
 ## Next phase
 
-1. **Garvit:** create the development Supabase project and apply the migrations.
+1. **Together:** merge sign-in, then put the application shell behind it.
 2. **Abhijit:** design tokens, application shell, job endpoints and the JD Analyzer.
 3. **Garvit:** resume upload, Resume Intelligence, Evidence Mapping, and the ledger and proposal review UI.
 4. **Abhijit:** Interview Studio, questions, notes and follow-ups.
