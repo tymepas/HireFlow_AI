@@ -1,21 +1,33 @@
 # Demo script
 
-**This is a plan.** None of these steps works yet. Before recording, run each one in the real product and cut anything that does not work. If the demo uses mock mode, say so on screen.
+**This is a plan.** Steps 2 to 6 work in demo mode. Steps 1 and 7 to 10 are not built yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
 
-Use the synthetic "Asha Example" story from `@hireflow/shared/fixtures`. Never use a real resume.
+Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until jobs can be created in the app. Never use a real resume.
 
 | Step | Show | Point to make |
 | --- | --- | --- |
 | 1 | Paste the Senior Backend Engineer description and analyze it | Each requirement links to the words it came from |
-| 2 | Upload synthetic resumes | The profile is extracted with its sources |
+| 2 | Upload all the synthetic resumes at once, with the scan | Each profile has its sources, and the scan is refused with a reason |
 | 3 | Open the proposals from resume mapping | The AI suggests, and nothing has changed yet |
 | 4 | Approve some, and reject one with a reason | The recruiter is in control |
 | 5 | Open the ledger and the experience conflict | "6 years" and the listed dates disagree, and both passages are shown |
-| 6 | Point to Kubernetes, marked missing | Missing means "ask", not "cannot" |
+| 6 | Point to Kubernetes, marked missing. Then open Devan, whose resume tells the AI to mark everything as supported | Missing means "ask", not "cannot". The hidden instruction is refused as evidence |
 | 7 | Generate interview questions and add the Kubernetes note | Questions come from the gaps |
 | 8 | Approve the new proposal and open the item's history | The earlier revision and the approver are kept |
 | 9 | Generate a follow-up question, then the report | The report has evidence and open questions, with no score or recommendation |
 | 10 | Ask which candidates have TypeScript API experience | The answer cites sources and does not rank people |
+
+## A clean workspace for the recording
+
+The development workspace already has Asha, Bruno and Chitra from testing, and the same file cannot be added to a job twice. Record in a new workspace. The app opens the first workspace in alphabetical order, so give it a name that sorts first:
+
+```powershell
+npm run access:grant <user-id> acme-demo "Acme Demo"
+```
+
+```powershell
+npm run demo:job <project-ref> acme-demo
+```
 
 ## Before recording
 

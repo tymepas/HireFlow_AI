@@ -45,8 +45,9 @@ const resumePassage = {
   sourceType: z.literal("resume"),
   sourceDocumentId: IdSchema,
   interviewNoteId: z.null(),
+  /** PDF only. Other formats have no fixed pages. */
   page: z.number().int().positive().nullable(),
-  /** Heading the passage appears under, for example "Experience". */
+  /** Set by the API from the document, for example "Experience, paragraph 6". */
   section: boundedText(200).nullable(),
   /** Verbatim text from the source. Never a paraphrase. */
   passage: boundedText(2_000),
