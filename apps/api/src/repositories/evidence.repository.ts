@@ -182,9 +182,45 @@ export const findLedger = (
   });
 export type LedgerWithItems = NonNullable<Awaited<ReturnType<typeof findLedger>>>;
 
+/** Adds a "missing" item for every requirement that a ledger has none for. */
+async function addMissingItems(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  ledgers: readonly { id: string; candidateId: string; items: readonly { requirementId: string }[] }[],
+  requirementIds: readonly string[],
+): Promise<void> {
+  const items = ledgers.flatMap((ledger) => {
+    const covered = new Set(ledger.items.map((item) => item.requirementId));
+    return requirementIds
+      .filter((requirementId) => !covered.has(requirementId))
+      .map((requirementId) => ({
+        id: randomUUID(),
+        workspaceId,
+        ledgerId: ledger.id,
+        candidateId: ledger.candidateId,
+        requirementId,
+        summary: "No evidence has been approved for this requirement yet.",
+      }));
+  });
+  if (items.length === 0) return;
+  await tx.evidenceItem.createMany({ data: items });
+  await tx.evidenceRevision.createMany({
+    data: items.map((item) => ({
+      workspaceId,
+      evidenceItemId: item.id,
+      revision: 1,
+      state: "missing",
+      summary: item.summary,
+      origin: "LEDGER_CREATED",
+      reason: "Ledger created",
+    })),
+  });
+}
+
 /**
  * Creates the ledger for a candidate and job, and a "missing" item for every
- * requirement that has none. Safe to repeat.
+ * requirement that has none. Safe to repeat. The requirements must come from
+ * `lockJobForLedger` in the same transaction.
  */
 export async function ensureLedger(
   tx: Prisma.TransactionClient,
@@ -194,34 +230,26 @@ export async function ensureLedger(
   const { workspaceId, jobId, candidateId } = ids;
   await lockFor(tx, `ledger:${jobId}:${candidateId}`);
   const existing = await findLedger(tx, workspaceId, jobId, candidateId);
-  const ledgerId = existing?.id ?? (await tx.evidenceLedger.create({ data: ids })).id;
+  const ledger = existing ?? { ...(await tx.evidenceLedger.create({ data: ids })), items: [] };
+  await addMissingItems(tx, workspaceId, [ledger], requirementIds);
+  return { ledgerId: ledger.id };
+}
 
-  const covered = new Set(existing?.items.map((item) => item.requirementId));
-  const items = requirementIds
-    .filter((requirementId) => !covered.has(requirementId))
-    .map((requirementId) => ({
-      id: randomUUID(),
-      workspaceId,
-      ledgerId,
-      candidateId,
-      requirementId,
-      summary: "No evidence has been approved for this requirement yet.",
-    }));
-  if (items.length > 0) {
-    await tx.evidenceItem.createMany({ data: items });
-    await tx.evidenceRevision.createMany({
-      data: items.map((item) => ({
-        workspaceId,
-        evidenceItemId: item.id,
-        revision: 1,
-        state: "missing",
-        summary: item.summary,
-        origin: "LEDGER_CREATED",
-        reason: "Ledger created",
-      })),
-    });
-  }
-  return { ledgerId };
+/**
+ * Gives every ledger of a job the items it lacks, as for a resume that was uploaded before the
+ * job was analyzed. The caller holds the job FOR UPDATE, so no ledger is being added.
+ */
+export async function completeLedgers(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  jobId: string,
+  requirementIds: readonly string[],
+): Promise<void> {
+  const ledgers = await tx.evidenceLedger.findMany({
+    where: { workspaceId, jobId },
+    select: { id: true, candidateId: true, items: { select: { requirementId: true } } },
+  });
+  await addMissingItems(tx, workspaceId, ledgers, requirementIds);
 }
 
 export const findLedgerProposals = (

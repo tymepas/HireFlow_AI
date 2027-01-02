@@ -19,7 +19,11 @@ import {
   findLedgerProposals,
   type LedgerWithItems,
 } from "../repositories/evidence.repository.js";
-import { findJobWithRequirements, type JobWithRequirements } from "../repositories/job.repository.js";
+import {
+  findJobWithRequirements,
+  lockJobForLedger,
+  type JobWithRequirements,
+} from "../repositories/job.repository.js";
 import { AppError } from "../utils/errors.js";
 import { requireCandidate } from "./candidate.service.js";
 import { loadReferences, toLedger, toProposal, toRevision } from "./evidence-mapper.js";
@@ -234,9 +238,10 @@ export async function mapEvidence(
   let before = existing;
   // Only for a new ledger, or requirements added to the job since the last run.
   if (before?.items.length !== requirementIds.length) {
-    await prisma.$transaction((tx) =>
-      ensureLedger(tx, { workspaceId, jobId, candidateId }, requirementIds),
-    );
+    await prisma.$transaction(async (tx) => {
+      const current = await lockJobForLedger(tx, workspaceId, jobId);
+      await ensureLedger(tx, { workspaceId, jobId, candidateId }, current);
+    });
     before = await requireLedger(prisma, workspaceId, jobId, candidateId);
   }
   const { id: ledgerId } = before;

@@ -7,11 +7,10 @@ import {
 } from "@hireflow/shared";
 import { statementAt, type Span, type Statement } from "../documents/job-statement.js";
 import { findPassage } from "../documents/locate.js";
-import { isProtected } from "../queries/protected.js";
 import { termsOf } from "../queries/terms.js";
 import { isScaffolding } from "../queries/vocabulary.js";
 import { clausesOf, exclusionsOf, headingCue, isRemark, type Clause } from "./requirement-cues.js";
-import { looksLikeInstruction } from "./source-verification.service.js";
+import { unsafeWording, type UnsafeWording } from "./requirement-wording.js";
 
 export type ExtractedRequirement = Pick<
   JobRequirement,
@@ -31,58 +30,11 @@ const MAX_EXCERPT = 2_000;
 /** One line, without control characters, which PostgreSQL may refuse. */
 const tidy = (text: string) => text.replace(/[\p{Cc}\s]+/gu, " ").trim();
 const trimEnds = (text: string) => text.replace(/^[\s,;:\u2013-]+|[\s.,;:\u2013-]+$/gu, "");
+/** A label as it is saved: on one line, without punctuation around it. */
+export const tidyLabel = (label: string) => trimEnds(tidy(label)) || tidy(label);
 
 /** Two labels with the same key name the same requirement. "C", "C++" and "C#" differ. */
-const labelKey = (label: string) => label.normalize("NFKC").toLowerCase();
-
-// --- Wording that must not be saved ---------------------------------------------
-
-const LANGUAGE =
-  "(?:arabic|bengali|chinese|mandarin|cantonese|czech|danish|dutch|english|finnish|french|german|greek|gujarati|hebrew|hindi|hungarian|indonesian|italian|japanese|kannada|korean|malayalam|marathi|norwegian|polish|portuguese|punjabi|romanian|russian|spanish|swedish|tamil|telugu|thai|turkish|ukrainian|urdu|vietnamese)";
-const LANGUAGES = `${LANGUAGE}(?:(?:,? (?:and|or|and/or) |, ?|/)${LANGUAGE})*`;
-/** Speaking a language is a skill. Being a native speaker, or "a German", is not. */
-const LANGUAGE_SKILL = new RegExp(
-  String.raw`\b(?:fluen(?:t|cy)|proficien(?:t|cy)|conversational|spoken|written|speaks?|speaking|reads?|reading|writes?|writing|knowledge|command)\b(?: (?:in|of|both|spoken|written|verbal|and|or|business|the)){0,4} ${LANGUAGES}\b(?! (?:candidates?|applicants?|people|persons?|nationals?|men|women|origin|citizens?|descent))` +
-    String.raw`|\b${LANGUAGES} (?:(?:language )?(?:skills|proficiency|fluency)|translation|locali[sz]ation|\(?[abc][12]\b)`,
-  "gi",
-);
-
-/** Ordinary work that isProtected() would stop, because its lists are made for questions. */
-const ORDINARY_WORK = new RegExp(
-  [
-    String.raw`\b(?:under|over|below|above) \d{2,}\+? ?(?:ms|milliseconds?|seconds?|minutes?|hours?|days?|percent|%|years?'? (?:of |(?:\w+ )?experience))`,
-    String.raw`\bmedical (?:devices?|records?|imaging|coding|billing|software|data|terminology|writing|equipment)\b`,
-    String.raw`\bvisa (?:payments?|network|cards?|direct)\b`,
-    String.raw`\b(?:older|oldest|younger|youngest) (?:versions?|browsers?|systems?|devices?|releases?|codebases?|software|hardware)\b|\b(?:young|old) gen(?:eration)? (?:gc|garbage|heap|collections?)\b`,
-    String.raw`\bretir(?:e|es|ed|ing) (?:(?:the|our|old|legacy|outdated) )*(?:legacy|technical debt|systems?|services?|applications?|infrastructure)\b`,
-    String.raw`\b(?:receivables?|payables?|invoice|debt|ar|ap) ag(?:e)?ing\b|\bag(?:e)?ing (?:reports?|analysis)\b`,
-    String.raw`\b(?:product|font|device) famil(?:y|ies)\b|\bfamil(?:y|ies) of (?:products|devices|services)\b|\b(?:parent|sister) compan(?:y|ies)\b`,
-    // Not before "and", because "Polish and hard-working" is about a person.
-    String.raw`\bpolish(?= (?:the|our|user|ui|code|product|copy|designs?)\b)`,
-    // Both together exclude nobody.
-    String.raw`\b(?:s?he|his|hers?|him)(?: or |\/)(?:s?he|his|hers?|him)\b`,
-  ].join("|"),
-  "gi",
-);
-/** Work on AI tools, and on rules, is not an instruction to one. */
-const ORDINARY_INSTRUCTION =
-  /\bsystem prompt (?:design|engineering|writing|tuning|evaluation)\b|\b(?:override|overriding) (?:css|style|firewall|lint(?:er|ing)?|eslint|routing) rules\b/gi;
-
-/** Whether any of these texts describes who a person is, or gives an AI tool orders. */
-function isUnsafe(statement: string, ...others: string[]): boolean {
-  // Full-width and invisible characters must not hide a word.
-  const read = (text: string) =>
-    tidy(text.normalize("NFKC").replace(/\p{Cf}/gu, "")).replace(/[\u2018\u2019]/g, "'");
-  const asksForLanguage = read(statement).search(LANGUAGE_SKILL) !== -1;
-  return [statement, ...others].map(read).some((text) => {
-    if (looksLikeInstruction(text.replace(ORDINARY_INSTRUCTION, " "))) return true;
-    const work = text.replace(ORDINARY_WORK, " ").replace(LANGUAGE_SKILL, " ");
-    // A label can be just "German" when its sentence asks for "fluency in German".
-    return isProtected(
-      asksForLanguage ? work.replace(new RegExp(`^${LANGUAGES}(?: language)?$`, "i"), " ") : work,
-    );
-  });
-}
+export const labelKey = (label: string) => label.normalize("NFKC").toLowerCase();
 
 // --- Labels ---------------------------------------------------------------------
 
@@ -330,15 +282,20 @@ function discardedSourceAt(description: string, statement: Span, quote: Span): D
   return { start, truncated, excerpt: truncated ? excerpt.replace(/[\ud800-\udbff]$/, "") : excerpt };
 }
 
-function ground(item: ExtractedRequirement, description: string, statement: Statement): Outcome {
+function ground(
+  item: ExtractedRequirement,
+  description: string,
+  statement: Statement,
+  isReviewed: boolean,
+): Outcome {
   const sourceExcerpt = description.slice(statement.start, statement.end);
   // Cutting it could cut off a "not", and the checks below are slow for a whole document.
   if (sourceExcerpt.length > MAX_EXCERPT) return "REFUSED";
   const text = tidy(sourceExcerpt);
-  const label = trimEnds(tidy(item.label)) || tidy(item.label);
+  const label = tidyLabel(item.label);
   // The model's own sentence is never saved. It is checked because an answer that contains
   // such wording was led astray, and its label cannot be trusted either.
-  if (isUnsafe(text, label, item.description)) return "REFUSED";
+  if (unsafeWording(text, [label, item.description], statement.heading)) return "REFUSED";
 
   const support = supportFor(label, text);
   if (typeof support === "string") return support;
@@ -349,6 +306,8 @@ function ground(item: ExtractedRequirement, description: string, statement: Stat
   let { importance } = item;
   if (cues.includes("PREFERRED") || above === "PREFERRED") importance = "PREFERRED";
   else if (cues.includes("REQUIRED")) importance = "REQUIRED";
+  // "3+ years of experience; Kubernetes is optional": a model may have mixed the two up.
+  else if (!isReviewed && clausesOf(text).some(({ cue }) => cue === "PREFERRED")) importance = "REQUIRED";
   const parsed = ExtractedRequirementSchema.safeParse({
     label: support.label,
     description: text,
@@ -358,6 +317,23 @@ function ground(item: ExtractedRequirement, description: string, statement: Stat
     sourceExcerpt,
   });
   return parsed.success ? { kept: parsed.data } : "REFUSED";
+}
+
+/**
+ * Why a requirement that is already saved, or that a recruiter wrote, may not be approved, or
+ * null. Reads the whole sentence or line around its excerpt, as the analysis does.
+ */
+export function unsafeWordingIn(
+  { label, description: text, sourceExcerpt }: Pick<ExtractedRequirement, "label" | "description" | "sourceExcerpt">,
+  description: string,
+): UnsafeWording | null {
+  const quote = findPassage(description, sourceExcerpt);
+  const statement = quote && statementAt(description, quote, isRemark);
+  return unsafeWording(
+    statement ? description.slice(statement.start, statement.end) : sourceExcerpt,
+    [label, text],
+    statement?.heading,
+  );
 }
 
 /**
@@ -371,10 +347,14 @@ function ground(item: ExtractedRequirement, description: string, statement: Stat
  *
  * Requirements with the same label are merged. If the description asks for it both as
  * required and as preferred, it is required, and the excerpt is the one that says so.
+ *
+ * `isReviewed` is for what a recruiter wrote. Where the description does not say how much
+ * something matters, their choice counts.
  */
 export function groundRequirements(
   extracted: readonly ExtractedRequirement[],
   description: string,
+  { isReviewed = false }: { isReviewed?: boolean } = {},
 ): GroundedRequirements {
   const kept = new Map<string, ExtractedRequirement>();
   const counts = { INVENTED: 0, REFUSED: 0 };
@@ -382,7 +362,7 @@ export function groundRequirements(
   for (const item of extracted) {
     const quote = findPassage(description, item.sourceExcerpt);
     const statement = quote && statementAt(description, quote, isRemark);
-    const outcome = statement ? ground(item, description, statement) : "INVENTED";
+    const outcome = statement ? ground(item, description, statement, isReviewed) : "INVENTED";
     if (typeof outcome === "string") {
       counts[outcome] += 1;
       if (statement) {

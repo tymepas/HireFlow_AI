@@ -2,9 +2,11 @@ import {
   ANALYSIS_ABANDONED_AFTER_MS,
   type AnalyzeJobRequest,
   type CreateJobRequest,
+  type JobStatus,
 } from "@hireflow/shared";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
+import { completeLedgers } from "./evidence.repository.js";
 
 /**
  * Adds a job that has not been analyzed yet, in the caller's transaction. The database
@@ -52,30 +54,162 @@ export const findJobWithRequirements = (
 export type JobWithRequirements = NonNullable<Awaited<ReturnType<typeof findJobWithRequirements>>>;
 
 /**
- * Locks a job in the caller's transaction, and then reads its status and the requirements it
- * has now. They stay valid until the transaction ends, so a ledger can refer to them. Null
- * when the job does not exist.
+ * Only a READY job with requirements takes resumes and evidence. Before that nobody has
+ * approved what a candidate would be compared with. Used to refuse early, and again by
+ * `lockJobForLedger`, which is the check that counts.
+ */
+export function assertTakesEvidence<T extends { status: JobStatus; requirements: readonly unknown[] }>(
+  job: T | null,
+): asserts job is T {
+  if (!job) throw new AppError("NOT_FOUND", "Job not found");
+  if (job.status === "ARCHIVED") {
+    throw new AppError("CONFLICT", "This job is archived, so resumes cannot be added to it");
+  }
+  if (job.status !== "READY" || job.requirements.length === 0) {
+    throw new AppError(
+      "CONFLICT",
+      "This job has no approved requirements yet. Approve them before adding resumes or evidence",
+    );
+  }
+}
+
+/**
+ * Locks a job in the caller's transaction and returns the requirements that a ledger may refer
+ * to. Everything that creates a ledger, or adds to one, must use this in the same transaction.
+ * Throws when the job does not exist or takes no evidence, so that nothing is saved.
  *
  * FOR SHARE, because uploads to one job need not wait for each other. It does wait for
- * everything that changes the job: the claim of an analysis, the end of one, which replaces
- * requirements, an approval and a deletion. Those wait for it too, and then see the ledger.
+ * everything that changes the job: an analysis, an approval, a change of status and a
+ * deletion. Those wait for it too, and then see the ledger.
  */
 export async function lockJobForLedger(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   jobId: string,
-) {
+): Promise<string[]> {
   await tx.$queryRaw`
     SELECT id FROM jobs
     WHERE id = ${jobId}::uuid AND workspace_id = ${workspaceId}::uuid FOR SHARE`;
-  // A query of its own: one that had to wait for the lock could still return old requirements.
-  return tx.job.findFirst({
+  // A query of its own: one that had to wait for the lock could still return the old status.
+  const job = await tx.job.findFirst({
     where: { id: jobId, workspaceId },
     select: {
       status: true,
       requirements: { select: { id: true }, orderBy: { position: "asc" } },
     },
   });
+  assertTakesEvidence(job);
+  return job.requirements.map(({ id }) => id);
+}
+
+/**
+ * Locks a job and its requirements in the caller's transaction, and then reads them. Nothing
+ * can change them, analyze the job or start to depend on them until the transaction ends.
+ * The same locks in the same order as `completeAnalysis`. Null when the job does not exist.
+ */
+export async function lockJobForApproval(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  jobId: string,
+): Promise<JobWithRequirements | null> {
+  await tx.$queryRaw`
+    SELECT id FROM jobs
+    WHERE id = ${jobId}::uuid AND workspace_id = ${workspaceId}::uuid FOR UPDATE`;
+  await tx.$queryRaw`
+    SELECT id FROM job_requirements
+    WHERE job_id = ${jobId}::uuid AND workspace_id = ${workspaceId}::uuid FOR UPDATE`;
+  // A query of its own, for the same reason as in `lockJobForLedger`.
+  return findJobWithRequirements(tx, workspaceId, jobId);
+}
+
+export interface RequirementCorrection {
+  id: string;
+  data: Pick<
+    Prisma.JobRequirementUncheckedUpdateInput,
+    "label" | "description" | "category" | "importance" | "sourceExcerpt"
+  >;
+}
+
+/**
+ * Makes a DRAFT job READY with the requirements that a recruiter kept, in the transaction of
+ * `lockJobForApproval`. Kept requirements are updated in place, so that their IDs never
+ * change. Throws, so that nothing is saved, when something depends on a removed one, or when
+ * the evidence for a corrected one is about its old wording.
+ *
+ * Drafts once took resumes, so a ledger may be there already. Resumes, candidates and ledgers
+ * all stay. Only the empty "missing" items of a removed requirement go with it, and their
+ * number is returned. A kept requirement that a ledger does not have yet is added to it.
+ */
+export async function saveApproval(
+  tx: Prisma.TransactionClient,
+  { workspaceId, id: jobId, requirements }: JobWithRequirements,
+  removed: readonly string[],
+  corrections: readonly RequirementCorrection[],
+): Promise<{ emptyItemsRemoved: number }> {
+  const isAnyUsed = async (ids: string[], evidence: Prisma.EvidenceItemWhereInput) =>
+    ids.length > 0 &&
+    (await tx.jobRequirement.count({
+      where: {
+        id: { in: ids },
+        jobId,
+        workspaceId,
+        OR: [
+          { evidence: { some: evidence } },
+          { questions: { some: {} } },
+          { sourceReferences: { some: {} } },
+        ],
+      },
+    })) > 0;
+  // What an interview has looked at stays too, because its reports name the requirements.
+  const inUse: Prisma.EvidenceItemWhereInput = {
+    OR: [
+      { revision: { gt: 1 } },
+      { state: { not: "missing" } },
+      { proposals: { some: {} } },
+      { ledger: { sessions: { some: {} } } },
+    ],
+  };
+  if (await isAnyUsed([...removed], inUse)) {
+    throw new AppError(
+      "CONFLICT",
+      "Evidence or interview questions depend on a requirement you removed, so it must be kept",
+    );
+  }
+  // An upload to an earlier draft added a "missing" item for each requirement. That says nothing about
+  // the wording yet, unlike a later revision or a suggestion.
+  const reviewed = { OR: [{ revision: { gt: 1 } }, { proposals: { some: {} } }] };
+  if (await isAnyUsed(corrections.map(({ id }) => id), reviewed)) {
+    throw new AppError(
+      "CONFLICT",
+      "Evidence or interview questions depend on a requirement you corrected, so its wording must stay",
+    );
+  }
+
+  let emptyItemsRemoved = 0;
+  if (removed.length > 0) {
+    emptyItemsRemoved = await tx.evidenceItem.count({
+      where: { workspaceId, requirementId: { in: [...removed] } },
+    });
+    await tx.jobRequirement.deleteMany({ where: { id: { in: [...removed] }, jobId, workspaceId } });
+  }
+  const changes = new Map(corrections.map(({ id, data }) => [id, data]));
+  const kept = requirements.filter(({ id }) => !removed.includes(id));
+  // In order, so that each one moves to a position that is already free.
+  for (const [position, { id, position: current }] of kept.entries()) {
+    const data = changes.get(id);
+    if (!data && position === current) continue;
+    await tx.jobRequirement.updateMany({
+      where: { id, jobId, workspaceId },
+      data: { ...data, position },
+    });
+  }
+  const { count } = await tx.job.updateMany({
+    where: { id: jobId, workspaceId, status: "DRAFT" },
+    data: { status: "READY" },
+  });
+  if (count === 0) throw new AppError("CONFLICT", "This job is not waiting for approval");
+  await completeLedgers(tx, workspaceId, jobId, kept.map(({ id }) => id));
+  return { emptyItemsRemoved };
 }
 
 /** Proves which analysis a job is in. Another one that takes over has a later time. */

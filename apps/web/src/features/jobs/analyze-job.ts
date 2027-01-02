@@ -30,6 +30,8 @@ export type AnalysisFailure =
 export interface Notice {
   tone: "info" | "error";
   text: string;
+  /** Moves the focus to the note, because the button that led to it can be far below. */
+  takesFocus?: boolean;
 }
 
 /** Explains a failed request to analyze a job, without guessing what the server did. */

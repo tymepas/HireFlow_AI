@@ -333,6 +333,15 @@ describe("the saved excerpt and description", () => {
   });
 });
 
+it("does not add the line before a quote that starts at its bullet", () => {
+  const text = "Requirements\n- Docker is a plus\n- Python";
+  expect(check(text, "Python", { sourceExcerpt: "- Python" })).toMatchObject({
+    sourceExcerpt: "Python",
+    description: "Python",
+    importance: "REQUIRED",
+  });
+});
+
 describe("what is not asked for", () => {
   it.each([
     "Kubernetes isn\u2019t required",

@@ -15,12 +15,14 @@ const words = (...patterns: string[]) =>
 
 const NEED =
   "required|requirements?|requisite|prerequisites?|necessary|needed|mandatory|essential|expected|compulsory|obligatory|must(?:[- ]haves?)?";
-const FEW = String.raw`(?:[\p{L}\p{N}'-]+\s+){0,3}?`;
+/** Words that begin another statement, which a "no" or "not" before them does not reach. */
+const TURN = "(?:but|however|although|though|whereas|while|yet)";
+const FEW = String.raw`(?:(?!(?:${TURN}|and)\s)[\p{L}\p{N}'-]+\s+){0,3}?`;
 
 /** "No degree required": everything in between is not asked for. */
 const NOTHING_NEEDED = [
   words(
-    String.raw`(?:no|neither|none of)(?!-)\s[^;:.!?]{1,120}?\b(?:${NEED})`,
+    String.raw`(?:no|neither|none of)(?!-)\s(?:(?!\s${TURN}\s)[^;:.!?]){1,120}?\b(?:${NEED})`,
     String.raw`keine?[rsnm]?\s[^;:.!?]{1,120}?(?:erforderlich|notwendig|nötig|vorausgesetzt|benötigt|gebraucht|verlangt)`,
     String.raw`aucune?\s[^;:.!?]{1,120}?(?:requise?s?|nécessaires?|exigée?s?)`,
     String.raw`geen\s[^;:.!?]{1,120}?(?:vereist|nodig)`,
@@ -39,8 +41,10 @@ const NOT_NEEDED = [
     String.raw`non (?:è |sono )?(?:richiest[oaie]|necessari[oae]?|obbligatori[oae]?)`,
     String.raw`niet (?:\p{L}+ )?(?:vereist|nodig|noodzakelijk|verplicht)`,
   ),
-  // "Python is required, but Docker is not."
-  /(?<![\p{L}])(?:(?:is|are)\s+not|isn't|aren't)(?=[\s.!]*$)/giu,
+  // "Python is required, but Docker is not." "Docker is not, but Python is required."
+  /(?<![\p{L}])(?:(?:is|are)\s+not|isn't|aren't)(?=[\s.!]*$|\s*[,;]|\s+but\s)/giu,
+  // "Python required, Docker not"
+  /(?<=[,;]\s*[^\s,;]+(?:\s+[^\s,;]+)?\s+)(?<!\bor\s+)not(?=[\s.!]*$)/giu,
   /(?:आवश्यक|ज़रूरी|जरूरी|अनिवार्य|आवश्यकता) नहीं/gu,
   /不需要|不要求|[无無]需|非必[须須]|不要(?![\p{Script=Han}])|必須ではな|必要ではな|必要ありません|必要ない|不問/gu,
 ];
@@ -114,8 +118,10 @@ function marksOf(original: string): Mark[] {
     for (const pattern of patterns) {
       for (const match of text.matchAll(pattern)) {
         const mark = { start: match.index, end: match.index + match[0].length, cue, isWhole };
-        // "No travel, 5 years of Java required" is no list, and only one thing is negated.
-        if (isWhole && match[0].includes(",") && !/\b(?:or|nor|oder|ou)\b/i.test(match[0])) continue;
+        // "No travel, 5 years of Java required" is no list, and only one thing is negated. Nor is
+        // "No Java or Go, Python required": in a list, the "or" comes after the last comma.
+        const comma = match[0].lastIndexOf(",");
+        if (isWhole && comma !== -1 && !/\b(?:or|nor|oder|ou)\b/i.test(match[0].slice(comma))) continue;
         if (!marks.some((other) => mark.start < other.end && other.start < mark.end)) marks.push(mark);
       }
     }
@@ -182,7 +188,7 @@ export interface Clause extends Span {
 }
 
 const SEPARATOR =
-  /(?<hard>\s+(?:but|however|although|though|whereas|aber|jedoch|mais|pero|mas)\s+)|(?<semicolon>\s*[;；]\s*)|(?<and>,?\s+(?:and|und|et|y|&)\s+)|(?<comma>\s*[,，、]\s*)/giu;
+  /(?<hard>,?\s+(?:but|however|although|though|whereas|while|aber|jedoch|mais|pero|mas)\s+)|(?<semicolon>\s*[;；]\s*)|(?<and>,?\s+(?:and|und|et|y|&)\s+)|(?<comma>\s*[,，、]\s*)/giu;
 type Joiner = "hard" | "semicolon" | "and" | "comma";
 
 interface Piece extends Span {
@@ -220,6 +226,14 @@ function piecesOf(text: string): Piece[] {
       if (marks.some((mark) => mark.start < at && at < mark.end)) continue;
       // "1,000 users" is not a list.
       if (match[0] === "," && /\d/.test(text[at + 1] ?? "")) continue;
+      // "Stay calm while deploying" is one statement. "Go is required while Rust is a plus" is two.
+      if (
+        /while/i.test(match[0]) &&
+        !(
+          marks.some((mark) => mark.start >= start && mark.end <= at) &&
+          marks.some((mark) => mark.start >= at && mark.end <= sentence.end)
+        )
+      ) continue;
       add(start, at, joiner);
       start = at + match[0].length;
       joiner = (["hard", "semicolon", "and", "comma"] as const).find((name) => match.groups?.[name]) ?? "comma";

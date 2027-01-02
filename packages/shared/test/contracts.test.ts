@@ -31,6 +31,7 @@ describe("endpoint contracts", () => {
       "listJobs",
       "getJob",
       "analyzeJob",
+      "approveRequirements",
       "uploadResumes",
       "listCandidates",
       "getCandidate",

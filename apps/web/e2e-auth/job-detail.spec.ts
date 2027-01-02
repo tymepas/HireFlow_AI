@@ -85,6 +85,7 @@ test("shows a loading note, then the job's details and full description", async 
   const shown = await description(page).getByRole("paragraph").innerText();
   expect(shown).toBe(jobFixture.description);
   await expect(main.getByText("Awaiting approval.")).toBeHidden();
+  await expect(main.getByText("Approved.")).toBeVisible();
   // Read-only: nothing to edit, approve or analyze.
   await expect(main.getByRole("button")).toHaveCount(0);
   await expect(main.getByRole("textbox")).toHaveCount(0);
@@ -124,8 +125,10 @@ test("shows an analyzed draft as awaiting approval, not as ready", async ({ page
     "Awaiting approval. This job stays a draft until a recruiter approves these requirements.",
   );
   await expect(requirements(page).getByRole("listitem")).toHaveCount(requirementFixtures.length);
-  // Nothing can approve them yet. Until then, another analysis may replace them.
-  await expect(main.getByRole("button")).toHaveText(["Analyze JD again"]);
+  await expect(main.getByText("Approved.")).toBeHidden();
+  // Nothing is approved until the recruiter asks for it. Another analysis may replace them.
+  await expect(main.getByRole("button", { name: "Approve 5 requirements" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "Analyze JD again" })).toBeVisible();
 });
 
 for (const [status, note] of [

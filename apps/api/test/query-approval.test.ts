@@ -76,13 +76,17 @@ async function analyzedJob(skill: string, member = ours) {
   expect(analysis.requirements.map(({ label }) => label)).toEqual([expect.stringContaining(skill)]);
   return id;
 }
+/** Adds a candidate whatever the job's status is, as when drafts still took resumes. */
 async function candidate(jobId: string, text: string, member = ours) {
+  const { status } = await database.prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+  await setStatus(jobId, "READY");
   const response = await request(app)
     .post(buildPath(endpoints.uploadResumes, { jobId }))
     .set(await headers(member))
     .attach("files", Buffer.from(text), "resume.txt");
   const [result] = (response.body as ResumeUploadResponse).results;
   if (result?.outcome !== "ACCEPTED") throw new Error(JSON.stringify(response.body));
+  await setStatus(jobId, status);
   await post(buildPath(endpoints.processCandidate, { candidateId: result.candidate.id }), 200, {}, member);
   return result.candidate.id;
 }

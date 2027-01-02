@@ -99,9 +99,8 @@ export function statementAt(
   isRemark: (text: string) => boolean,
 ): Statement | null {
   const lines = readLines(description);
-  let first = lines.findLastIndex((line) => line.start <= passage.start);
-  // A passage can start at the bullet of the first line.
-  if (first === -1 && lines.length > 0) first = 0;
+  // A passage can start at the bullet of a line, which is not part of the line before it.
+  let first = lines.findIndex((line) => line.end > passage.start);
   let last = lines.findLastIndex((line) => line.start < passage.end);
   if (first === -1 || last < first) return null;
 

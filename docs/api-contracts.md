@@ -24,6 +24,7 @@ The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoin
 | `listJobs` | `GET /jobs` | List jobs, newest first | 200 | Abhijit | **Yes** |
 | `getJob` | `GET /jobs/:jobId` | Get a job with its requirements | 200 | Abhijit | **Yes** |
 | `analyzeJob` | `POST /jobs/:jobId/analyze` | Extract requirements for approval. CONFLICT while an analysis runs, and once the job has requirements, unless they are unapproved, unused, `replaceUnapproved` is set and `requirementIds` names exactly them | 200 | Abhijit | **Yes** |
+| `approveRequirements` | `POST /jobs/:jobId/requirements/approve` | Approve a draft's requirements, with a recruiter's corrections, and make the job READY. CONFLICT when they are not the ones the job has now, or are already approved | 200 | Abhijit | **Yes**, needs the fourth migration |
 | `uploadResumes` | `POST /jobs/:jobId/resumes` | Upload resumes as multipart form data in the `files` field | 201 | Garvit | **Yes** |
 | `listCandidates` | `GET /candidates` | List candidates, newest first, optionally for one job | 200 | Garvit | **Yes** |
 | `getCandidate` | `GET /candidates/:candidateId` | Get a candidate with document metadata | 200 | Garvit | **Yes** |
@@ -123,7 +124,7 @@ The response is the job itself, with the status `DRAFT` and no requirements. The
 
 Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The type is decided by the contents and must match the extension. Files succeed or fail separately: the response is `201` with one result per file, in order. A request that is malformed or cut short is refused as a whole with `400 VALIDATION_ERROR`, and nothing from it is saved. See the [limits](upload-limits.md).
 
-An archived job takes no resumes: the answer is `409 CONFLICT`. The job is checked again when each file is saved, so a job that is archived or deleted during the upload ends it with `409` or `404`. That file leaves nothing behind, and files saved before it stay.
+**Only a `READY` job with at least one requirement takes resumes.** For any other the answer is `409 CONFLICT`, before a file is stored. The job is checked again, under a lock, in the transaction that saves each file and its ledger, so a job that changes or is deleted during the upload ends it with `409` or `404`. That file leaves nothing behind, and files saved before it stay.
 
 | Reason | Meaning |
 | --- | --- |
@@ -147,6 +148,8 @@ An accepted candidate has the status `PROCESSING` and no profile. Call `processC
 `discardedSources` holds the passages of the description that those requirements came from: `excerpt`, the description's own words and never the model's, `start`, its offset in `job.description`, and `truncated`. Each passage is there once, in the order of the description, with at most 500 characters and at most 40 of them. There can be fewer than `discarded`, because several can share a passage and some quote text that is not there. Never show them as requirements.
 
 The body is optional. To replace requirements, send `{ "replaceUnapproved": true, "requirementIds": [...] }` with the IDs of all the requirements the page shows. If the job has others by then, for example because another tab analyzed it, the answer is `409 CONFLICT` and nothing changes: read the job again. `replaceUnapproved` without the IDs is still a valid request, but it never replaces anything.
+
+`approveRequirements` takes `{ "requirements": [{ "id", "updatedAt" }], "removed": [{ "id", "updatedAt" }] }`, which together name every requirement the page shows. To correct one, add `label`, `category`, `importance` or `sourceExcerpt` to it. It returns the job and its requirements. After a `409 CONFLICT`, read the job again: it shows whether the list changed, the job is already approved, or evidence depends on something that was changed. A `VALIDATION_ERROR` names the requirement by its place in the request, such as `body.requirements.2.label`. See [the rules](job-requirements-contract.md#recording-the-approval).
 
 `mapEvidence` needs a `READY` job and a `READY` candidate. It returns the unchanged ledger, every open proposal for it, and `discarded`: the number of suggestions dropped because a quote could not be used. Show that number, because it tells the recruiter that something was held back.
 

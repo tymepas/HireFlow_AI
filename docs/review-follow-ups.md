@@ -41,7 +41,7 @@ His reviews of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same d
 | Mixed questions are refused | "Who mentions A and has no approved evidence for B?" and "A/B" are not answered. They need two searches, or a plan with a status for each topic |
 | Privacy can hide real text | A lowercase "engineer @ booking.com" or a long number is treated as contact details. Other profile links, such as GitHub, are not |
 | L1 to L6 of #4 | Cutting of source passages, the origin of missing evidence, loading whole resumes that are not needed, errors in live mode, and more than one page in the job picker. Suggested questions that would be declined are no longer offered |
-| Draft requirements in a candidate's ledger | Pool questions leave them out. `GET /jobs/:jobId/candidates/:candidateId/ledger` still lists them, as `missing`, for a resume that was uploaded to a draft |
+| Draft requirements in a candidate's ledger | Pool questions leave them out. `GET /jobs/:jobId/candidates/:candidateId/ledger` still lists them, as `missing`, for a resume from when drafts still took them. New uploads need a `READY` job |
 | Mock rules are for English | See the table in [architecture.md](architecture.md#ai-design). Unusual wordings can still be read wrongly, so a person reviews every suggestion |
 
 ## Creating jobs

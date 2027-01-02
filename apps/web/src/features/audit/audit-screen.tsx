@@ -18,6 +18,7 @@ import { errorMessage, useApiData } from "@/lib/use-api-data";
 const ACTION: Record<AuditAction, string> = {
   JOB_CREATED: "Created a job",
   JOB_ANALYZED: "Analyzed a job description",
+  JOB_REQUIREMENTS_APPROVED: "Approved a job's requirements",
   DOCUMENT_UPLOADED: "Uploaded a document",
   CANDIDATE_CREATED: "Added a candidate",
   CANDIDATE_UPDATED: "Updated a candidate",

@@ -21,7 +21,12 @@ import {
   InterviewQuestionSchema,
   InterviewSessionSchema,
 } from "../schemas/interview.js";
-import { JobRequirementSchema, JobSchema } from "../schemas/job.js";
+import {
+  JobRequirementSchema,
+  JobSchema,
+  RequirementCategorySchema,
+  RequirementImportanceSchema,
+} from "../schemas/job.js";
 import { EvidenceChangeProposalSchema, ReviewStatusSchema } from "../schemas/proposal.js";
 import { EvaluationReportSchema } from "../schemas/report.js";
 import { SourceDocumentSchema, SourcePassageSchema } from "../schemas/source.js";
@@ -143,6 +148,45 @@ export const JobAnalysisResponseSchema = JobDetailSchema.extend({
   discardedSources: z.array(DiscardedSourceSchema).max(MAX_DISCARDED_SOURCES),
 });
 export type JobAnalysisResponse = z.infer<typeof JobAnalysisResponseSchema>;
+
+/** A requirement as the page shows it. `updatedAt` proves that it has not changed since. */
+const shownRequirement = { id: IdSchema, updatedAt: TimestampSchema };
+
+/**
+ * The recruiter's decision about every requirement that the page shows. Together,
+ * `requirements` and `removed` must name exactly the ones the job has, as they are now.
+ * Otherwise the answer is CONFLICT and nothing is saved.
+ */
+export const ApproveRequirementsRequestSchema = z
+  .strictObject({
+    /** The ones to approve. They keep their IDs. Send the other fields only to correct them. */
+    requirements: z
+      .array(
+        z.strictObject({
+          ...shownRequirement,
+          /** Only words from the passage, or the answer is a VALIDATION_ERROR. */
+          label: jobText(200).refine(looksFilledIn, "Enter a requirement with visible text").optional(),
+          category: RequirementCategorySchema.optional(),
+          importance: RequirementImportanceSchema.optional(),
+          /** Copied from the job description. The API saves the whole sentence or line around it. */
+          sourceExcerpt: jobText(2_000).optional(),
+        }),
+      )
+      .min(1, "Keep at least one requirement")
+      .max(MAX_SHOWN_REQUIREMENTS),
+    /** The ones to delete. Refused when evidence or interview questions depend on them. */
+    removed: z.array(z.strictObject(shownRequirement)).max(MAX_SHOWN_REQUIREMENTS).default([]),
+  })
+  .refine(
+    ({ requirements, removed }) => {
+      const ids = [...requirements, ...removed].map(({ id }) => id.toLowerCase());
+      return new Set(ids).size === ids.length;
+    },
+    { message: "Name each requirement once" },
+  );
+/** What a client sends, where `removed` is optional. */
+export type ApproveRequirementsBody = z.input<typeof ApproveRequirementsRequestSchema>;
+export type ApproveRequirementsRequest = z.infer<typeof ApproveRequirementsRequestSchema>;
 
 export const ResumeRejectionSchema = z.enum([
   /** Not a PDF, DOCX or plain text file, or its contents do not match its name. */
@@ -468,6 +512,21 @@ export const endpoints = {
     body: AnalyzeJobRequestSchema,
     response: JobAnalysisResponseSchema,
     errors: [...AI_ERRORS, "CONFLICT"],
+  }),
+  approveRequirements: defineEndpoint({
+    ...none,
+    ...implemented,
+    method: "POST",
+    path: "/jobs/:jobId/requirements/approve",
+    summary:
+      "Approve a draft's requirements, with a recruiter's corrections, and make the job READY. CONFLICT when they are not the ones the job has now, or are already approved",
+    owner: "abhijit",
+    successStatus: 200,
+    requestType: "json",
+    params: jobParams,
+    body: ApproveRequirementsRequestSchema,
+    response: JobDetailSchema,
+    errors: ["NOT_FOUND", "CONFLICT"],
   }),
 
   uploadResumes: defineEndpoint({

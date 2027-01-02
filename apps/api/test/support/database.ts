@@ -52,6 +52,17 @@ export async function startTestDatabase() {
     },
   };
 }
+
+/**
+ * The audit action JOB_REQUIREMENTS_APPROVED is in the code, but its migration waits for both
+ * developers to agree. This adds it to a throwaway test database only. Delete this function
+ * together with its calls once the migration exists. Until then it also works with it.
+ */
+export const addPendingAuditAction = (db: PGlite) =>
+  db.exec(
+    `ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'JOB_REQUIREMENTS_APPROVED' AFTER 'JOB_ANALYZED'`,
+  );
+
 export type TestDatabase = Awaited<ReturnType<typeof startTestDatabase>>;
 
 /** Maps the API shape to database columns. */

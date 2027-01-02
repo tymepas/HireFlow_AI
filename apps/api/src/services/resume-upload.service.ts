@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { SourceDocumentSchema, type JobStatus, type ResumeUploadResponse } from "@hireflow/shared";
+import { SourceDocumentSchema, type ResumeUploadResponse } from "@hireflow/shared";
 import type { Logger } from "pino";
 import { DocumentRejectedError, extractDocument, safeFileName } from "../documents/extract.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
@@ -12,8 +12,7 @@ import {
   type CandidateWithDetail,
 } from "../repositories/candidate.repository.js";
 import { ensureLedger } from "../repositories/evidence.repository.js";
-import { findJobWithRequirements, lockJobForLedger } from "../repositories/job.repository.js";
-import { AppError } from "../utils/errors.js";
+import { assertTakesEvidence, findJobWithRequirements, lockJobForLedger } from "../repositories/job.repository.js";
 import { toCandidate } from "./candidate.service.js";
 import { documentPath, type DocumentStorage } from "./document-storage.service.js";
 import { withIsoDates } from "./mapping.js";
@@ -24,17 +23,6 @@ interface Dependencies {
   logger: Logger;
 }
 type Result = ResumeUploadResponse["results"][number];
-
-/**
- * Any job that exists and is not archived takes resumes. So does one that is being analyzed:
- * an analysis never replaces requirements that a ledger refers to.
- */
-function assertTakesResumes<T extends { status: JobStatus }>(job: T | null): asserts job is T {
-  if (!job) throw new AppError("NOT_FOUND", "Job not found");
-  if (job.status === "ARCHIVED") {
-    throw new AppError("CONFLICT", "This job is archived, so resumes cannot be added to it");
-  }
-}
 
 /**
  * Stores each resume and creates its candidate and ledger. Files are handled one
@@ -52,7 +40,7 @@ export async function uploadResumes(
   signal: AbortSignal,
 ): Promise<ResumeUploadResponse> {
   // Only to refuse early. Reading files takes a while, so each save checks the job again.
-  assertTakesResumes(await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId));
+  assertTakesEvidence(await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId));
 
   const results: Result[] = [];
   for (const file of files) {
@@ -199,12 +187,11 @@ async function createLedger(
   candidateId: string,
   ...earlierEvents: NewAuditEvent[]
 ) {
-  const job = await lockJobForLedger(tx, context.workspaceId, jobId);
-  assertTakesResumes(job);
+  const requirementIds = await lockJobForLedger(tx, context.workspaceId, jobId);
   const { ledgerId } = await ensureLedger(
     tx,
     { workspaceId: context.workspaceId, jobId, candidateId },
-    job.requirements.map((requirement) => requirement.id),
+    requirementIds,
   );
   await recordAudit(tx, context, ...earlierEvents, {
     action: "LEDGER_CREATED",

@@ -1,7 +1,13 @@
 "use client";
 
-import { endpoints, type Job, type JobDetail, type JobRequirement } from "@hireflow/shared";
-import { ArrowLeft, LoaderCircle } from "lucide-react";
+import {
+  endpoints,
+  type ApproveRequirementsBody,
+  type Job,
+  type JobDetail,
+  type JobRequirement,
+} from "@hireflow/shared";
+import { ArrowLeft, CircleAlert, CircleCheck, Clock, LoaderCircle, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef } from "react";
 import { LoadError, LoadingNote } from "@/components/load-state";
@@ -12,19 +18,15 @@ import { formatDate } from "@/lib/format";
 import { useApiData } from "@/lib/use-api-data";
 import { cn } from "@/lib/utils";
 import { awaitsApproval, canAnalyze, statusOf, WHY_DISCARDED, type Notice } from "./analyze-job";
+import { reviewKey, type ApprovalOutcome } from "./approve-job";
 import { isPartlyKept, markSources, type Discarded, type Segment } from "./discarded-sources";
-import {
-  CATEGORY_LABEL,
-  IMPORTANCE_LABEL,
-  inOrder,
-  isMissingJob,
-  jobPlace,
-  NO_REQUIREMENTS,
-} from "./job-detail";
+import { inOrder, isMissingJob, jobPlace, NO_REQUIREMENTS } from "./job-detail";
 import { JobStatus } from "./job-status";
+import { Requirement } from "./requirement-item";
+import { RequirementsReview } from "./requirements-review";
 import { useJobAnalysis } from "./use-job-analysis";
 
-/** One job with its description, the requirements found in it, and the action that finds them. */
+/** One job with its description, the requirements found in it, and the actions that find and approve them. */
 export function JobDetailScreen({ jobId }: { jobId: string }) {
   return (
     <>
@@ -88,6 +90,7 @@ function JobDetailContent({ jobId }: { jobId: string }) {
   // The server may not say so yet, but this page is waiting for an analysis.
   const status = phase === "analyzing" ? "ANALYZING" : statusOf(job);
   const mustCheck = analysis.mustCheck || statusOf(job) === "ANALYZING";
+  const unapproved = awaitsApproval(analysis.detail);
   const { segments, markOf } = markSources(job.description, discarded?.sources ?? []);
   return (
     <>
@@ -99,6 +102,8 @@ function JobDetailContent({ jobId }: { jobId: string }) {
             (phase !== "idle" || mustCheck || canAnalyze(analysis.detail)) && (
               <AnalysisButton
                 phase={phase}
+                // Approving is the next step then, and has the main button.
+                isSecondary={unapproved && !mustCheck}
                 label={
                   mustCheck
                     ? "Check job status"
@@ -125,7 +130,11 @@ function JobDetailContent({ jobId }: { jobId: string }) {
           <Requirements
             status={status}
             requirements={requirements}
-            unapproved={awaitsApproval(analysis.detail)}
+            unapproved={unapproved}
+            outcome={analysis.approval}
+            isApproving={phase === "approving"}
+            isBlocked={phase !== "idle" || mustCheck}
+            onApprove={(request) => void analysis.approve(request)}
           />
           {discarded && (
             <NotAccepted discarded={discarded} markOf={markOf} requirements={requirements} />
@@ -138,23 +147,27 @@ function JobDetailContent({ jobId }: { jobId: string }) {
 
 type Phase = ReturnType<typeof useJobAnalysis>["phase"];
 
-const PROGRESS: Record<Phase, { button: string; note: string } | null> = {
+const PROGRESS: Record<Phase, { button: string | null; note: string } | null> = {
   idle: null,
   analyzing: {
     button: "Analyzing…",
     note: "Analyzing this description. This can take a few minutes. Keep this tab open; you can use other HireFlow pages in the meantime.",
   },
   checking: { button: "Checking…", note: "Checking the job…" },
+  // The button for it is below the requirements. This one only waits.
+  approving: { button: null, note: "Saving the approval…" },
 };
 
 /** One button for every step, so that it keeps the keyboard focus while its label changes. */
 function AnalysisButton({
   phase,
   label,
+  isSecondary,
   onPress,
 }: {
   phase: Phase;
   label: string;
+  isSecondary: boolean;
   onPress: () => void;
 }) {
   const progress = PROGRESS[phase];
@@ -162,6 +175,7 @@ function AnalysisButton({
     // Not `disabled`, which would take the keyboard focus away from the button.
     <Button
       type="button"
+      variant={isSecondary ? "outline" : "default"}
       aria-disabled={progress ? true : undefined}
       className="h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       onKeyDown={(event) => {
@@ -178,7 +192,7 @@ function AnalysisButton({
   );
 }
 
-/** Says what is happening, or how the last analysis ended. */
+/** Says what is happening, or how the last analysis or approval ended. */
 function AnalysisNote({ phase, notice }: { phase: Phase; notice: Notice | null }) {
   const text = useRef<HTMLParagraphElement>(null);
   const progress = PROGRESS[phase];
@@ -187,7 +201,8 @@ function AnalysisNote({ phase, notice }: { phase: Phase; notice: Notice | null }
 
   // The button goes away when there is nothing left to do, and would take the focus along.
   useEffect(() => {
-    if (notice && document.activeElement === document.body) {
+    if (notice?.takesFocus) text.current?.focus();
+    else if (notice && document.activeElement === document.body) {
       text.current?.focus({ preventScroll: true });
     }
   }, [notice]);
@@ -204,14 +219,14 @@ function AnalysisNote({ phase, notice }: { phase: Phase; notice: Notice | null }
           />
         )}
         {info && (
-          <p ref={text} tabIndex={-1} className="outline-none">
+          <p ref={text} tabIndex={-1} className="scroll-mt-24 outline-none">
             {info}
           </p>
         )}
       </div>
       {error && (
         <div role="alert" className={box}>
-          <p ref={text} tabIndex={-1} className="text-destructive outline-none">
+          <p ref={text} tabIndex={-1} className="scroll-mt-24 text-destructive outline-none">
             {error}
           </p>
         </div>
@@ -258,15 +273,67 @@ function Description({ segments }: { segments: Segment[] }) {
   );
 }
 
+/** Each state has its own icon and words, so color is never the only difference. */
+const APPROVAL: Record<
+  "awaiting" | "approved" | ApprovalOutcome["kind"],
+  { icon: LucideIcon; color: string; title: string; text: string }
+> = {
+  awaiting: {
+    icon: Clock,
+    color: "text-warning-foreground",
+    title: "Awaiting approval.",
+    text: "This job stays a draft until a recruiter approves these requirements. Analyzing it again replaces this list and your corrections, unless evidence or interview questions already depend on it.",
+  },
+  approved: {
+    icon: CircleCheck,
+    color: "text-accent-foreground",
+    title: "Approved.",
+    text: "Evidence and interviews use these requirements. Another analysis cannot replace them.",
+  },
+  stale: {
+    icon: CircleAlert,
+    color: "text-destructive",
+    title: "Not approved: the list changed.",
+    text: "These are the requirements the job has now. Review them before you approve.",
+  },
+  failed: {
+    icon: CircleAlert,
+    color: "text-destructive",
+    title: "Approval failed.",
+    text: "Nothing was saved, and this job is still a draft. Your changes are still here.",
+  },
+  unconfirmed: {
+    icon: CircleAlert,
+    color: "text-destructive",
+    title: "Approval not confirmed.",
+    text: "Check the job status before you try again.",
+  },
+};
+
 function Requirements({
   status,
   requirements,
   unapproved,
+  outcome,
+  isApproving,
+  isBlocked,
+  onApprove,
 }: {
   status: Job["status"];
   requirements: JobRequirement[];
   unapproved: boolean;
+  /** Why the last approval was not saved. */
+  outcome: ApprovalOutcome | null;
+  isApproving: boolean;
+  isBlocked: boolean;
+  onApprove: (request: ApproveRequirementsBody) => void;
 }) {
+  const isApproved = status === "READY" && requirements.length > 0;
+  const approval = unapproved
+    ? APPROVAL[outcome?.kind ?? "awaiting"]
+    : isApproved
+      ? APPROVAL.approved
+      : null;
   return (
     <section aria-labelledby="job-requirements" className="rounded-lg border bg-card shadow-xs">
       <h2
@@ -275,11 +342,10 @@ function Requirements({
       >
         Requirements found
       </h2>
-      {unapproved && (
+      {approval && (
         <p className="border-b px-4 py-3 text-sm text-muted-foreground sm:px-5">
-          <span className="font-medium text-foreground">Awaiting approval.</span> This job stays a
-          draft until a recruiter approves these requirements. Analyzing it again replaces this
-          list, unless evidence or interview questions already depend on it.
+          <approval.icon aria-hidden className={cn("mr-1.5 inline size-4 align-[-3px]", approval.color)} />
+          <span className={cn("font-medium", approval.color)}>{approval.title}</span> {approval.text}
         </p>
       )}
       {requirements.length === 0 ? (
@@ -287,6 +353,15 @@ function Requirements({
           <h3 className="text-sm font-semibold">No requirements to show</h3>
           <p className="max-w-prose text-sm text-muted-foreground">{NO_REQUIREMENTS[status]}</p>
         </div>
+      ) : unapproved ? (
+        <RequirementsReview
+          key={reviewKey(inOrder(requirements))}
+          requirements={inOrder(requirements)}
+          problems={outcome?.problems ?? {}}
+          isApproving={isApproving}
+          isBlocked={isBlocked}
+          onApprove={onApprove}
+        />
       ) : (
         <ul className="divide-y">
           {inOrder(requirements).map((requirement) => (
@@ -365,30 +440,5 @@ function NotAccepted({
         </ol>
       )}
     </section>
-  );
-}
-
-function Requirement({ requirement }: { requirement: JobRequirement }) {
-  const { label, description, category, importance, sourceExcerpt } = requirement;
-  return (
-    <li className="space-y-3 px-4 py-4 [overflow-wrap:anywhere] sm:px-5">
-      <div className="space-y-1">
-        <h3 className="text-sm font-semibold">{label}</h3>
-        <p className="text-[13px] leading-[19px] text-muted-foreground">
-          <span className="font-medium text-foreground">{IMPORTANCE_LABEL[importance]}</span>
-          {" · "}
-          {CATEGORY_LABEL[category]}
-        </p>
-        <p className="text-sm">{description}</p>
-      </div>
-      <figure className="space-y-1 rounded-md border bg-muted px-3 py-2.5">
-        <figcaption className="text-[13px] leading-[19px] text-muted-foreground">
-          From the job description
-        </figcaption>
-        <blockquote className="font-serif text-base leading-[25px] whitespace-pre-line">
-          {sourceExcerpt}
-        </blockquote>
-      </figure>
-    </li>
   );
 }

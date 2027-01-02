@@ -103,7 +103,7 @@ test("analyzes a draft and shows the requirements from the answer", async ({ pag
   await expect(note(page)).toHaveText(FOUND);
   // Until the approval, the recruiter can ask for another analysis.
   await expect(button(page, "Analyze JD again")).toBeFocused();
-  await expect(main(page).getByRole("button")).toHaveCount(1);
+  await expect(button(page, "Approve 5 requirements")).toBeVisible();
   await expect(status(page, "Draft")).toBeVisible();
   await expect(status(page, "Ready")).toBeHidden();
   await expect(requirements(page)).toContainText("Awaiting approval.");

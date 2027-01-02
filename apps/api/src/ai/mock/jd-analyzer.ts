@@ -1,6 +1,7 @@
 import type { JobRequirement, RequirementCategory } from "@hireflow/shared";
 import { BULLET, MAX_HEADING, sectionOf, type Section } from "../../documents/job-sections.js";
 import { KNOWN_SKILLS } from "../../queries/vocabulary.js";
+import { clausesOf, exclusionsOf } from "../../services/requirement-cues.js";
 import { clip, MAX_QUOTE, prefix } from "./bounds.js";
 import { findSkill } from "./skills.js";
 
@@ -78,6 +79,8 @@ interface Item {
   quote: string;
   section: Section;
   isBullet: boolean;
+  /** Set for a part of a sentence whose other parts matter more, or less, than this one. */
+  importance?: JobRequirement["importance"];
 }
 
 function readItems(description: string): Item[] {
@@ -124,6 +127,23 @@ const inSentences = (item: Item): Item[] =>
     ? [item]
     : item.text.split(/(?<=[.!?])\s+(?=\p{Lu})/u).map((text) => ({ ...item, text, quote: text }));
 
+/**
+ * "Python is required, but Java is not" holds statements that must not share their "not". A
+ * sentence in which everything matters alike stays whole.
+ */
+function inClauses(item: Item): Item[] {
+  const clauses = clausesOf(item.text);
+  if (new Set(clauses.map(({ cue }) => cue)).size < 2) return asksForSomething(item) ? [item] : [];
+  return clauses.flatMap(({ start, end, cue }): Item[] => {
+    // "Java is not, but Docker is" leaves "Docker is".
+    const text = item.text.slice(start, end).trim().replace(/\s+(?:is|are)[.!]?$/i, "");
+    const part: Item = { ...item, text, importance: cue === "PREFERRED" ? "PREFERRED" : "REQUIRED" };
+    if (item.section === "IGNORED" || cue === "NEGATED") return [];
+    if (exclusionsOf(text).some((excluded) => excluded.start === 0)) return [];
+    return cue !== null || asksForSomething(part) || namesSkill(text) ? [part] : [];
+  });
+}
+
 function asksForSomething({ text, section, isBullet }: Item): boolean {
   if (section === "IGNORED" || text.length < 2 || NOT_NEEDED.test(text)) return false;
   if (ASKS.test(text)) return true;
@@ -139,13 +159,13 @@ function asksForSomething({ text, section, isBullet }: Item): boolean {
 export function mockJdAnalyzer({ description }: { description: string }): { requirements: Draft[] } {
   const requirements = readItems(description)
     .flatMap(inSentences)
-    .filter(asksForSomething)
-    .flatMap(({ text, quote, section }) =>
+    .flatMap(inClauses)
+    .flatMap(({ text, quote, section, importance = OPTIONAL.test(text) ? "PREFERRED" : "REQUIRED" }) =>
       splitList(prefix(text, MAX_QUOTE)).map((part): Draft => ({
         label: capitalize(clip(part, MAX_LABEL)),
         description: clip(text, MAX_QUOTE),
         category: categoryOf(text, section),
-        importance: section === "PREFERRED" || OPTIONAL.test(text) ? "PREFERRED" : "REQUIRED",
+        importance: section === "PREFERRED" ? "PREFERRED" : importance,
         sourceExcerpt: prefix(quote, MAX_QUOTE),
       })),
     );

@@ -8,7 +8,7 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | --- | --- | --- |
 | Sign in | Ready | Garvit |
 | Create a job | Built and tested locally, not yet tried on a Supabase project | Abhijit |
-| Analyze its description | Built in mock mode and tested locally, not yet tried on a Supabase project. Approving the result is **not built**, so the demo still needs `npm run demo:job` for a `READY` job | Abhijit |
+| Analyze its description | Built in mock mode and tested locally, not yet tried on a Supabase project. Approving the result is built and tested locally, but **needs the fourth migration**, so until then the demo still needs `npm run demo:job` for a `READY` job | Abhijit |
 | Upload and read resumes | Ready | Garvit |
 | Map evidence, then approve or reject it | Ready | Garvit |
 | Ask about the candidate pool | Ready | Garvit |

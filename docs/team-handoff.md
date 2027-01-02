@@ -60,13 +60,13 @@ Before asking for the approval:
 
 `GET /jobs` and `GET /jobs/:jobId` are implemented in #3, because the candidate screens need them. **Please do not write them again:** extend `job.service.ts` and `job.repository.ts`. `POST /jobs` is not part of #3: Abhijit's job management work (`feature/abhijit-job-management`) adds it to the same two files, with the screens to list, create and open jobs. It is not in `main` yet.
 
-**Analyzing jobs is built, approving the result is not.** `POST /jobs/:jobId/analyze` saves requirements that quote the description, with a prompt and a mock that reads the text. See [how the analysis works](job-requirements-contract.md#how-the-analysis-works). It needs no migration. The prompt has not been tried on a live model. No endpoint or screen approves requirements yet, so a job created in the app stays `DRAFT`.
+**Analyzing jobs is built, and so is approving the result, which waits for the fourth migration.** `POST /jobs/:jobId/analyze` saves requirements that quote the description, with a prompt and a mock that reads the text. See [how the analysis works](job-requirements-contract.md#how-the-analysis-works). It needs no migration. The prompt has not been tried on a live model. Until that migration is applied, an approval fails and changes nothing, so a job created in the app stays `DRAFT`. See [the approval](job-requirements-contract.md#recording-the-approval).
 
 **The job page already follows the approval rule below.** An analyzed job stays `DRAFT`, and the page shows its requirements as "Awaiting approval". It calls requirements approved only when the job is `READY`, and it offers another analysis only until then. It also shows how many requirements were discarded. `e2e-auth/analyze-job-api.spec.ts` tests the analysis against the real API, and the other job page tests simulate its answers.
 
 The rules for saved requirements are in [job-requirements-contract.md](job-requirements-contract.md). The three that matter most:
 
-1. A job is `DRAFT` until a recruiter approves its requirements, and then `READY`. Evidence mapping refuses anything else.
+1. A job is `DRAFT` until a recruiter approves its requirements, and then `READY`. Uploads, evidence mapping and interviews refuse anything else.
 2. Never delete or recreate a requirement once a candidate has a ledger for the job. Its evidence and history would be deleted too.
 3. Each requirement's `sourceExcerpt` must be found in the job description.
 
@@ -119,7 +119,7 @@ Ownership was confirmed on 2 January 2027. See [delivery-readiness.md](delivery-
 
 | What | Owner |
 | --- | --- |
-| Requirement approval. **Not implemented:** the endpoint, its screen and the `JOB_REQUIREMENTS_APPROVED` [migration](job-requirements-contract.md#recording-the-approval) | Abhijit. Agree on the endpoint and the migration with Garvit first |
+| The `JOB_REQUIREMENTS_APPROVED` [migration](job-requirements-contract.md#recording-the-approval). Requirement approval is built and waits for it. **Until then no job made in the app can become `READY`, so none takes resumes** | Abhijit. Agree on the migration with Garvit first |
 | Recruiter dashboard. **Not implemented:** the page is a placeholder | Abhijit |
 | Live AI evaluation | Garvit |
 | Hosting, a production Supabase project and a production Anthropic key | Shared |

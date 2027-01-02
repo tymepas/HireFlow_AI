@@ -11,6 +11,7 @@ import * as review from "../services/evidence-review.service.js";
 import { getHealth } from "../services/health.service.js";
 import * as interviews from "../services/interview.service.js";
 import { analyzeJob } from "../services/job-analysis.service.js";
+import { approveRequirements } from "../services/job-approval.service.js";
 import * as jobs from "../services/job.service.js";
 import { createReport, getReport } from "../services/report.service.js";
 import { processCandidate } from "../services/resume-processing.service.js";
@@ -40,6 +41,10 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
     );
     mount(endpoints.analyzeJob, ({ workspaceId, user, requestId, params, body }) =>
       analyzeJob(backend, { workspaceId, userId: user.id, requestId }, params.jobId, body),
+    );
+    // The only way for a job to become READY.
+    mount(endpoints.approveRequirements, ({ workspaceId, user, requestId, params, body }) =>
+      approveRequirements(prisma, { workspaceId, userId: user.id, requestId }, params.jobId, body),
     );
 
     mount(endpoints.uploadResumes, ({ workspaceId, user, requestId, params, files, signal }) =>

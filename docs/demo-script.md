@@ -1,6 +1,6 @@
 # Demo script
 
-**This is a plan.** Steps 2 to 10 work in demo mode. Step 1 works too, but the analyzed job stays a draft, because its requirements cannot be approved yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
+**This is a plan.** Steps 2 to 10 work in demo mode. Step 1 works too, but the analyzed job stays a draft, because approving its requirements needs a migration that is not applied yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
 
 Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until requirements can be approved in the app. Never use a real resume.
 
@@ -9,7 +9,7 @@ Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run
 - **Senior Backend Engineer** comes from `npm run demo:job`, before the recording. It is **Ready**, and steps 2 to 10 use it.
 - **Backend Engineer, new opening** is the one you create in step 1. It stays a **Draft**, and nothing after step 1 uses it.
 
-The newest job is chosen first on **Candidates** and **Ask about candidates**, so that is the draft. **Choose Senior Backend Engineer there in steps 2 and 10.** With the draft, no evidence can be mapped.
+**Candidates** chooses the newest job that is ready, and **Ask about candidates** the newest job, which is the draft. **Check that Senior Backend Engineer is chosen in steps 2 and 10.** A draft takes no resumes.
 
 | Step | Show | Point to make |
 | --- | --- | --- |
