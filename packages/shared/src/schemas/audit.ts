@@ -7,6 +7,7 @@ export type AuditActorType = z.infer<typeof AuditActorTypeSchema>;
 export const AuditActionSchema = z.enum([
   "JOB_CREATED",
   "JOB_ANALYZED",
+  "JOB_ANALYSIS_FAILED",
   "JOB_REQUIREMENTS_APPROVED",
   "DOCUMENT_UPLOADED",
   "CANDIDATE_CREATED",

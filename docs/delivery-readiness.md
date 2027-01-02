@@ -39,7 +39,7 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 Owned by Abhijit.
 
 - [ ] A separate Supabase project, set up with [deployment.md](deployment.md): sign-ups off, ES256 keys, Data API off, private `documents` bucket
-- [ ] All three migrations applied to it, **after approval**
+- [ ] All four migrations applied to it, **after approval**
 - [ ] `npm run supabase:check` shows no `FAIL` on it, and the dashboard shows that the Data API is off
 - [ ] `DATABASE_CA_CERT` set for the API, and wherever the migrations are run
 - [x] `AI_MODE` stays on `mock`, so no Anthropic key is needed. The last live run missed one of the [evaluation targets](ai-evaluation.md#what-counts-as-good-enough)

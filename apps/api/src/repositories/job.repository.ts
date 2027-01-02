@@ -356,15 +356,19 @@ export async function completeAnalysis(
 }
 
 /**
- * Ends an analysis that saved nothing. Does nothing when it no longer owns the job. A job
- * that still has requirements goes back to DRAFT, because those can still be approved.
+ * Ends an analysis that saved nothing, in the caller's transaction, and returns the job's new
+ * status. Null, with nothing changed, when the analysis no longer owns the job. A job that
+ * still has requirements goes back to DRAFT, because those can still be approved.
  */
-export async function failAnalysis(prisma: PrismaClient, claim: AnalysisClaim): Promise<void> {
-  const { count } = await prisma.job.updateMany({
+export async function failAnalysis(
+  tx: Prisma.TransactionClient,
+  claim: AnalysisClaim,
+): Promise<"DRAFT" | "FAILED" | null> {
+  const draft = await tx.job.updateMany({
     where: { ...owned(claim), requirements: { some: {} } },
     data: { status: "DRAFT" },
   });
-  if (count === 0) {
-    await prisma.job.updateMany({ where: owned(claim), data: { status: "FAILED" } });
-  }
+  if (draft.count > 0) return "DRAFT";
+  const failed = await tx.job.updateMany({ where: owned(claim), data: { status: "FAILED" } });
+  return failed.count > 0 ? "FAILED" : null;
 }

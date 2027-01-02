@@ -4,6 +4,7 @@ import {
   type AnalyzeJobRequest,
   type JobAnalysisResponse,
 } from "@hireflow/shared";
+import type { Logger } from "pino";
 import { jdAnalyzerAgent } from "../agents/contracts.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import type { Orchestrator } from "../orchestration/orchestrator.js";
@@ -13,6 +14,7 @@ import {
   completeAnalysis,
   failAnalysis,
   findJobWithRequirements,
+  type AnalysisClaim,
   type JobWithRequirements,
 } from "../repositories/job.repository.js";
 import { withDeadline } from "../utils/deadline.js";
@@ -51,6 +53,62 @@ const describe = (found: number, discarded: number, replaced: number) =>
   (replaced > 0 ? `. Replaced ${replaced} that nobody had approved` : "");
 
 /**
+ * Why an analysis failed, in fixed words that depend only on the error's code. Never its
+ * message, which can hold what the AI service answered or what the job description says.
+ */
+function failureReason(error: unknown): string {
+  switch (error instanceof AppError ? error.code : undefined) {
+    case "AI_UNAVAILABLE":
+      return "The AI service was unavailable or took too long";
+    case "AI_INVALID_OUTPUT":
+      return "The AI service gave no usable answer";
+    case "CONFLICT":
+      return "The job, or what depends on it, changed meanwhile";
+    default:
+      return "Something unexpected went wrong";
+  }
+}
+
+/**
+ * Ends a failed analysis and records it, together or not at all. Does nothing once the
+ * result is saved or another analysis has taken over. Never throws, because the caller has to
+ * report the error that made the analysis fail. If this fails too, the job stays ANALYZING,
+ * and the analysis counts as abandoned after a while.
+ */
+async function recordFailure(
+  { prisma, logger }: { prisma: PrismaClient; logger: Logger },
+  context: AuditContext,
+  claim: AnalysisClaim,
+  error: unknown,
+): Promise<void> {
+  try {
+    await prisma.$transaction(async (tx) => {
+      const status = await failAnalysis(tx, claim);
+      if (!status) return;
+      // By the recruiter who asked for it, like JOB_ANALYZED.
+      await recordAudit(tx, context, {
+        action: "JOB_ANALYSIS_FAILED",
+        entityType: "JOB",
+        entityId: claim.jobId,
+        summary:
+          `The analysis of the job description failed. ${failureReason(error)}` +
+          (status === "DRAFT" ? ". The job kept its requirements" : ""),
+      });
+    });
+  } catch (failure) {
+    // Without its message, which may hold user data.
+    logger.error(
+      {
+        requestId: context.requestId,
+        jobId: claim.jobId,
+        errorName: failure instanceof Error ? failure.name : typeof failure,
+      },
+      "could not record a failed analysis",
+    );
+  }
+}
+
+/**
  * Extracts a job's requirements and leaves the job a DRAFT: only a recruiter can approve
  * them. A failed analysis saves nothing and can be repeated, and so can one that found
  * nothing. Requirements are replaced only on request, and only the ones that the request
@@ -58,7 +116,7 @@ const describe = (found: number, discarded: number, replaced: number) =>
  * on them.
  */
 export async function analyzeJob(
-  { prisma, orchestrator }: { prisma: PrismaClient; orchestrator: Orchestrator },
+  { prisma, orchestrator, logger }: { prisma: PrismaClient; orchestrator: Orchestrator; logger: Logger },
   context: AuditContext,
   jobId: string,
   request: AnalyzeJobRequest,
@@ -119,9 +177,7 @@ export async function analyzeJob(
     if (!saved) throw new AppError("NOT_FOUND", "Job not found");
     return { ...toJobDetail(saved), discarded, discardedSources };
   } catch (error) {
-    // Best effort: if this fails too, the analysis counts as abandoned after a while. It
-    // does nothing once the result is saved or another analysis has taken over.
-    await failAnalysis(prisma, claim).catch(() => undefined);
+    await recordFailure({ prisma, logger }, context, claim, error);
     throw error;
   }
 }

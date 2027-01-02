@@ -40,7 +40,12 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
       jobs.getJob(prisma, workspaceId, params.jobId),
     );
     mount(endpoints.analyzeJob, ({ workspaceId, user, requestId, params, body }) =>
-      analyzeJob(backend, { workspaceId, userId: user.id, requestId }, params.jobId, body),
+      analyzeJob(
+        { ...backend, logger },
+        { workspaceId, userId: user.id, requestId },
+        params.jobId,
+        body,
+      ),
     );
     // The only way for a job to become READY.
     mount(endpoints.approveRequirements, ({ workspaceId, user, requestId, params, body }) =>

@@ -9,7 +9,7 @@ For Abhijit's job feature and JD Analyzer. Evidence mapping already reads jobs f
 | `GET /jobs`, `GET /jobs/:jobId` | **Done.** Garvit added these reads because the candidate screens need them. They are in `job.service.ts` and `job.repository.ts`, and are yours to extend |
 | `POST /jobs` | **Done.** Saves a `DRAFT` job without requirements |
 | `POST /jobs/:jobId/analyze` | **Done.** Saves requirements and leaves the job a `DRAFT`. See [how it works](#how-the-analysis-works) |
-| `POST /jobs/:jobId/requirements/approve` | **Built, and waits for the fourth migration.** Approves the requirements and makes the job `READY`. See [the approval](#recording-the-approval) |
+| `POST /jobs/:jobId/requirements/approve` | **Built. Needs [the fourth migration](#the-fourth-migration).** Approves the requirements and makes the job `READY`. See [the approval](#recording-the-approval) |
 
 ## Rules for the saved data
 
@@ -45,6 +45,8 @@ The agent's output schema is `jdAnalyzerAgent.output` in `agents/contracts.ts`. 
 | The description states none, or only ones that may not be saved | 200, with an empty list, the number `discarded` and the passages | `DRAFT`, and can be analyzed again |
 | The AI service fails or takes too long, or nothing it returned is supported | `AI_UNAVAILABLE` or `AI_INVALID_OUTPUT` | `FAILED`, and can be analyzed again. A job that had requirements keeps them and stays a `DRAFT` |
 | The server stops during the analysis | None | `ANALYZING`. After 12 minutes it can be analyzed again. If that request may not replace the requirements the job has, it gets `CONFLICT` and the job goes back to `DRAFT` with everything it had |
+
+**A failed analysis is recorded too.** `recordFailure` saves the job's new status and the audit event `JOB_ANALYSIS_FAILED` in one transaction. The summary gives the reason in fixed words chosen by the error's code, never the error's message, the AI service's answer or the job's text. If the event cannot be saved, the status is not changed either: the job stays `ANALYZING`, like after a server that stopped, and the log says so. There is no event when the job was deleted, changed or taken over meanwhile, or when the server stopped.
 
 The claim is the job's `updatedAt`, so this needs no migration. **Anything else that changes a job while it is `ANALYZING` makes that analysis end with `CONFLICT`,** and its result is not saved. The approval changes only a `DRAFT` job that has requirements.
 
@@ -122,20 +124,20 @@ The number `discarded` is in the answer and the audit event, but not on the job.
 
 **One transaction** locks the job and then its requirements (`lockJobForApproval`, the same order as `completeAnalysis`), checks the request again, and saves the changes, the status and the audit event. Uploads, analyses and other approvals wait for it. If any part fails, nothing is saved.
 
-**Until the migration below is applied, every approval ends with `INTERNAL_ERROR` and changes nothing,** because the database does not know the audit action. The tests add it to their own temporary database with `addPendingAuditAction`.
+## The fourth migration
 
-The fourth migration adds two audit actions. `JOB_REQUIREMENTS_APPROVED` is in the code already: steps 1, 3 and 4 are done for it. **`JOB_ANALYSIS_FAILED` is agreed but not in the code yet:** it needs steps 1, 3 and 4 too, and `failAnalysis` has to record it in the transaction that ends the analysis. Step 2 waits for both developers. The number of discarded requirements is already in the summary of `JOB_ANALYZED`, which is text, so it needs no migration. All of this belongs in one pull request:
+`20270103090000_job_audit_actions` adds two audit actions, and nothing else. No table, column or existing row changes:
 
-1. **After #6 is merged,** add the values to `AuditAction` in `prisma/schema.prisma`.
-2. Add a migration of its own, with a timestamp **later than `20270102090000`**, such as `20270103090000_job_audit_actions`. PostgreSQL cannot use a new enum value in the transaction that adds it, so do not combine it with anything that does.
+```sql
+ALTER TYPE "AuditAction" ADD VALUE 'JOB_REQUIREMENTS_APPROVED' AFTER 'JOB_ANALYZED';
+ALTER TYPE "AuditAction" ADD VALUE 'JOB_ANALYSIS_FAILED' AFTER 'JOB_ANALYZED';
+```
 
-   ```sql
-   ALTER TYPE "AuditAction" ADD VALUE 'JOB_REQUIREMENTS_APPROVED' AFTER 'JOB_ANALYZED';
-   ALTER TYPE "AuditAction" ADD VALUE 'JOB_ANALYSIS_FAILED' AFTER 'JOB_ANALYZED';
-   ```
+PostgreSQL cannot use a new enum value in the transaction that adds it, so do not combine it with anything that does.
 
-3. Add the values to `AuditActionSchema` in `packages/shared/src/schemas/audit.ts`. `prisma-enums.test.ts` fails if the two differ.
-4. Add their labels to `apps/web/src/features/audit/audit-screen.tsx`. The web typecheck fails without them.
-5. Apply the migration to `hireflow-dev` **only after both developers agree,** and before running code that writes the action. `supabase:check` then expects 4 migrations, so correct "3 of 3" in the guides. Update `NEWEST` in `migration-history.test.ts` and delete `addPendingAuditAction` too.
+**It is not applied to `hireflow-dev` yet.** Apply it only after both developers agree, and **before** running this code there. Without it the database does not know the actions, so:
 
-For `JOB_REQUIREMENTS_APPROVED` alone, steps 1 to 4 were tried on 2 January in a separate clone with a local database, and the migration, enum, database and interview tests passed. The migration itself is not in any branch.
+- every approval ends with `INTERNAL_ERROR` and changes nothing
+- a failed analysis cannot be recorded, so the job stays `ANALYZING` and can be analyzed again only after 12 minutes
+
+The number of discarded requirements is in the summary of `JOB_ANALYZED`, which is text, so it needs no migration.

@@ -52,9 +52,10 @@ Before asking for the approval:
 
 ### The shared database
 
-- All three migrations, including `20270102090000_protect_migration_history` from #6, are already applied to `hireflow-dev`. **Do not apply them again.** #7 and the job management work add none.
+- The first three migrations, including `20270102090000_protect_migration_history` from #6, are already applied to `hireflow-dev`. **Do not apply them again.** #7 adds none.
 - On a branch without that migration, `prisma migrate` reports that the database has a migration it cannot find. Merge `main` into the branch. **Do not accept a reset.**
-- A new migration needs a timestamp later than `20270102090000`. Apply it to `hireflow-dev` only after both developers agree.
+- A new migration needs a timestamp later than `20270103090000`. Apply it to `hireflow-dev` only after both developers agree.
+- The fourth migration, `20270103090000_job_audit_actions`, is written and tested locally. **It is not applied to `hireflow-dev` yet.** Until it is, approvals fail there, and a failed analysis stays `ANALYZING` for 12 minutes. See [the migration](job-requirements-contract.md#the-fourth-migration).
 
 ## Jobs and the JD Analyzer
 
@@ -119,7 +120,7 @@ Ownership was confirmed on 2 January 2027. See [delivery-readiness.md](delivery-
 
 | What | Owner |
 | --- | --- |
-| The `JOB_REQUIREMENTS_APPROVED` [migration](job-requirements-contract.md#recording-the-approval). Requirement approval is built and waits for it. **Until then no job made in the app can become `READY`, so none takes resumes** | Abhijit. Agree on the migration with Garvit first |
+| Applying the [fourth migration](job-requirements-contract.md#the-fourth-migration) to `hireflow-dev`. Requirement approval is built and waits for it. **Until then no job made in the app can become `READY`, so none takes resumes** | Abhijit. Agree on the migration with Garvit first |
 | Recruiter dashboard. **Not implemented:** the page is a placeholder | Abhijit |
 | Live AI evaluation | Garvit |
 | Hosting, a production Supabase project and a production Anthropic key | Shared |

@@ -8,12 +8,7 @@ import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { ensureLedger } from "../src/repositories/evidence.repository.js";
 import { claimAnalysis } from "../src/repositories/job.repository.js";
 import { testApp, testBackend } from "./helpers.js";
-import {
-  addPendingAuditAction,
-  seedFixtures,
-  startTestDatabase,
-  type TestDatabase,
-} from "./support/database.js";
+import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
 import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
 import { testUsers } from "./support/users.js";
 
@@ -26,7 +21,6 @@ beforeAll(async () => {
     startFakeSupabase(Object.values(testUsers)),
     startTestDatabase(),
   ]);
-  await addPendingAuditAction(database.db);
 }, 60_000);
 
 beforeEach(async () => {

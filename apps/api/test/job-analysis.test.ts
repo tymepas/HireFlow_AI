@@ -129,6 +129,34 @@ const held = (answer: () => unknown = () => ({ requirements: [found("Rust")] }))
   return { app: appWith(provider).app, run, started, release };
 };
 const events = () => database.prisma.auditEvent.findMany({ where: { action: "JOB_ANALYZED" } });
+const failures = () =>
+  database.prisma.auditEvent.findMany({ where: { action: "JOB_ANALYSIS_FAILED" } });
+const FAILED_BECAUSE = "The analysis of the job description failed. ";
+/** The real database, where saving an audit event with one of these actions fails. */
+const withoutAudit = (...actions: string[]) => {
+  /** How many jobs each update changed before that. */
+  const updated: number[] = [];
+  const prisma = database.prisma.$extends({
+    query: {
+      auditEvent: {
+        createMany: async ({ args, query }) => {
+          if ([args.data].flat().some(({ action }) => actions.includes(action))) {
+            throw new Error("No audit for Quokka");
+          }
+          return query(args);
+        },
+      },
+      job: {
+        updateMany: async ({ args, query }) => {
+          const result = await query(args);
+          updated.push(result.count);
+          return result;
+        },
+      },
+    },
+  }) as unknown as PrismaClient;
+  return { prisma, updated };
+};
 const expectError = (res: request.Response, status: number, code: string) =>
   expect([res.status, res.body.error?.code]).toEqual([status, code]);
 
@@ -278,6 +306,8 @@ describe("source excerpts", () => {
     expectError(await analyze(jobId, { app: appWith(provider).app }), 502, "AI_INVALID_OUTPUT");
     expect(await stored(jobId)).toMatchObject({ status: "FAILED", requirements: [] });
     expect(await events()).toEqual([]);
+    const [failure] = await failures();
+    expect(failure?.summary).toBe(`${FAILED_BECAUSE}The AI service gave no usable answer`);
   });
 
   it("merges duplicates before saving", async () => {
@@ -573,6 +603,9 @@ describe("analyzing an unapproved draft again", () => {
     expect(after.status).toBe("DRAFT");
     expect(after.requirements).toEqual(before.requirements);
     expect(await events()).toHaveLength(1);
+    const [failure, ...others] = await failures();
+    expect(others).toEqual([]);
+    expect(failure?.summary).toMatch(/^The analysis .* The job kept its requirements$/);
   });
 
   it.each(["READY", "ARCHIVED"] as const)("never touches a %s job", async (status) => {
@@ -627,6 +660,9 @@ describe("analyzing an unapproved draft again", () => {
     expect(after.status).toBe("DRAFT");
     expect(after.requirements).toEqual(before.requirements);
     expect(await database.prisma.evidenceItem.count({ where: { ledger: { jobId } } })).toBe(1);
+    expect((await failures()).map(({ summary }) => summary)).toEqual([
+      `${FAILED_BECAUSE}The job, or what depends on it, changed meanwhile. The job kept its requirements`,
+    ]);
   });
 });
 
@@ -933,6 +969,7 @@ describe("a job that changes around an analysis", () => {
       return { requirements: [found("Rust")] };
     });
     expectError(await analyze(jobId, { app: appWith(provider).app }), 404, "NOT_FOUND");
+    expect(await failures()).toEqual([]);
   });
 
   it.each([0, 7])("does not mix with a requirement added at position %d meanwhile", async (position) => {
@@ -1028,6 +1065,9 @@ describe("the deadline", () => {
     expectError(res, 503, "AI_UNAVAILABLE");
     expect(ANALYSIS_DEADLINE_MS).toBeLessThan(ANALYSIS_ABANDONED_AFTER_MS);
     expect(await stored(jobId)).toMatchObject({ status: "FAILED", requirements: [] });
+    expect((await failures()).map(({ summary }) => summary)).toEqual([
+      `${FAILED_BECAUSE}The AI service was unavailable or took too long`,
+    ]);
 
     // Nothing wakes up later and sends another request.
     const sent = fetch.mock.calls.length;
@@ -1094,6 +1134,22 @@ describe("simultaneous analyses", () => {
     expect((await late).body.error.code).toBe(code);
     expect(await stored(jobId)).toEqual(before);
     expect(await events()).toHaveLength(1);
+    // The job was no longer its own, so there was no failure to record.
+    expect(await failures()).toEqual([]);
+  });
+
+  it("records one failure when one of several requests got through and failed", async () => {
+    const jobId = await newJob();
+    const { app, started, release } = held(() => {
+      throw new AppError("AI_UNAVAILABLE", "down");
+    });
+    const auth = await headers();
+    const pending = Promise.all(Array.from({ length: 5 }, () => analyze(jobId, { app, auth })));
+    await started;
+    release();
+    expect((await pending).map(({ status }) => status).sort()).toEqual([409, 409, 409, 409, 503]);
+    expect((await stored(jobId)).status).toBe("FAILED");
+    expect(await failures()).toHaveLength(1);
   });
 });
 
@@ -1113,21 +1169,108 @@ describe("failures", () => {
     expect(JSON.stringify(res.body) + logs.join("")).not.toContain("Quokka");
     expect(await stored(jobId)).toMatchObject({ status: "FAILED", requirements: [] });
     expect(await events()).toEqual([]);
+    expect(await failures()).toHaveLength(1);
 
     const again = await analyze(jobId);
     expect(again.status).toBe(200);
     expect(again.body.job.status).toBe("DRAFT");
+    // The failure stays in the history, next to the success.
+    expect([await failures(), await events()]).toMatchObject([[{ entityId: jobId }], [{ entityId: jobId }]]);
+  });
+
+  const SECRET = "sk-ant-secret asha@example.com Quokka";
+  it.each([
+    ["AI_UNAVAILABLE", new AppError("AI_UNAVAILABLE", SECRET, [{ path: SECRET, message: SECRET }]), "The AI service was unavailable or took too long"],
+    ["AI_INVALID_OUTPUT", new AppError("AI_INVALID_OUTPUT", SECRET, undefined, { cause: new Error(SECRET) }), "The AI service gave no usable answer"],
+    ["another AppError", new AppError("NOT_CONFIGURED", SECRET), "Something unexpected went wrong"],
+    ["an unknown error", Object.assign(new Error(SECRET), { code: SECRET, name: SECRET }), "Something unexpected went wrong"],
+    ["something that is no error", SECRET, "Something unexpected went wrong"],
+  ])("records %s in fixed words, by the recruiter who asked", async (_name, error, reason) => {
+    const jobId = await newJob();
+    const { provider } = answering(() => {
+      throw error;
+    });
+    const { app } = appWith(provider);
+    await analyze(jobId, { app, auth: { ...(await headers()), "x-request-id": "failed-request" } });
+    const recorded = await failures();
+    expect(recorded).toEqual([
+      {
+        id: expect.any(String),
+        createdAt: expect.any(Date),
+        workspaceId: workspace,
+        actorType: "RECRUITER",
+        actorId: testUsers.recruiter.id,
+        actorName: null,
+        action: "JOB_ANALYSIS_FAILED",
+        entityType: "JOB",
+        entityId: jobId,
+        requestId: "failed-request",
+        summary: FAILED_BECAUSE + reason,
+      },
+    ]);
+    const list = await request(app).get("/api/v1/audit-events").set(await headers());
+    expect(list.status).toBe(200);
+    expect(list.body.items[0]).toMatchObject({ action: "JOB_ANALYSIS_FAILED", entityId: jobId });
+    // Neither the error nor the job's own title and text.
+    for (const secret of ["sk-ant", "asha@", "Quokka", "Zephyr", "Rust"]) {
+      expect(JSON.stringify(recorded)).not.toContain(secret);
+    }
+  });
+
+  it("does not end the analysis when the failure cannot be recorded", async () => {
+    const jobId = await newJob();
+    let claimed: unknown;
+    const { provider } = answering(async () => {
+      claimed = await stored(jobId);
+      throw new AppError("AI_UNAVAILABLE", "down");
+    });
+    const { prisma, updated } = withoutAudit("JOB_ANALYSIS_FAILED");
+    const { app, logs } = appWith(provider, prisma);
+    // The recruiter still learns why the analysis failed, not why recording it did.
+    expectError(await analyze(jobId, { app }), 503, "AI_UNAVAILABLE");
+    // The job was set to FAILED by then: the last update changed it. That was rolled back.
+    expect(updated.at(-1)).toBe(1);
+    expect(claimed).toMatchObject({ status: "ANALYZING" });
+    expect(await stored(jobId)).toEqual(claimed);
+    expect(await failures()).toEqual([]);
+    const log = logs.filter((line) => line.includes("could not record a failed analysis"));
+    expect(log).toHaveLength(1);
+    expect(log[0]).toContain(jobId);
+    expect(logs.join("")).not.toContain("Quokka");
+
+    // Like an analysis whose server stopped: protected for a while, then free again.
+    expectError(await analyze(jobId), 409, "CONFLICT");
+    await abandon(jobId);
+    expect((await analyze(jobId)).status).toBe(200);
+  });
+
+  it("does not go back to a draft either when that cannot be recorded", async () => {
+    const jobId = await newJob();
+    await analyze(jobId);
+    const before = await stored(jobId);
+    const { provider } = answering(() => {
+      throw new AppError("AI_UNAVAILABLE", "down");
+    });
+    const { prisma, updated } = withoutAudit("JOB_ANALYSIS_FAILED");
+    const res = await analyze(jobId, { app: appWith(provider, prisma).app, ...(await replaceShown(jobId)) });
+    expectError(res, 503, "AI_UNAVAILABLE");
+    expect(updated.at(-1)).toBe(1);
+    expect(await stored(jobId)).toMatchObject({ status: "ANALYZING", requirements: before.requirements });
+    expect(await failures()).toEqual([]);
   });
 
   it("saves the requirements, the status and the audit event together or not at all", async () => {
     const jobId = await newJob();
     let inserted = 0;
-    // The real database, where only saving the audit event fails.
+    // The real database, where only saving the event of a success fails.
     const prisma = database.prisma.$extends({
       query: {
         auditEvent: {
-          createMany: async () => {
-            throw new Error("No audit");
+          createMany: async ({ args, query }) => {
+            if ([args.data].flat().some(({ action }) => action === "JOB_ANALYZED")) {
+              throw new Error("No audit");
+            }
+            return query(args);
           },
         },
         jobRequirement: {
@@ -1143,6 +1286,9 @@ describe("failures", () => {
     expectError(res, 500, "INTERNAL_ERROR");
     expect(inserted).toBe(2);
     expect(await stored(jobId)).toMatchObject({ status: "FAILED", requirements: [] });
+    expect((await failures()).map(({ summary }) => summary)).toEqual([
+      `${FAILED_BECAUSE}Something unexpected went wrong`,
+    ]);
   });
 });
 
