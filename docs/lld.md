@@ -7,20 +7,21 @@ apps/api/src
   app.ts            Middleware order. Creates the app without starting it
   server.ts         Loads settings, starts and stops the server
   config/           Environment and logger
-  routes/           Connects contracts to controllers
-  controllers/      HTTP in and out. No business logic
+  routes/           Connects contracts to services. endpoint.ts checks access and input
   services/         Business rules. Calls agents and repositories
   repositories/     Database access. Every method takes a workspaceId
-  middleware/       Request ID, logging, workspace, validation, errors
+  middleware/       Request ID, logging, validation, errors
   ai/               Provider interface, Anthropic and mock providers
   agents/           Input and output contract for each agent
   prompts/          Shared prompt rules and untrusted-text wrapper
   orchestration/    Runs one agent with validation and logging
   schemas/          Schemas private to the API, such as the environment
 apps/api/prisma     Schema and migrations
+apps/api/scripts    Supabase check and workspace access
 apps/web/src
   app/              Pages
-  components/       Feature components. components/ui holds shadcn/ui
+  components/       Shared components. components/ui holds shadcn/ui
+  features/auth/    Sign-in, session and page protection. Import from its index
   lib/api-client.ts Typed client built on the shared contracts
   styles/tokens.css Design tokens. Abhijit owns this file
 packages/shared/src
@@ -39,6 +40,7 @@ Evidence states, review statuses and source types are lowercase (`supported`, `p
 
 ```mermaid
 erDiagram
+  Workspace ||--o{ WorkspaceMember : grants
   Workspace ||--o{ Job : has
   Workspace ||--o{ Candidate : has
   Workspace ||--o{ AuditEvent : records
@@ -66,11 +68,11 @@ Rules the database enforces:
 - **Isolation.** Relations use composite keys such as `(job_id, workspace_id)`, so a row cannot point into another workspace.
 - **Evidence.** `supported` and `partial` need a source, `missing` has none, and a conflict needs two sources and an explanation.
 - **Source references.** Each belongs to one candidate and requirement and points to a real document or note. Evidence and proposals store reference IDs. A trigger checks that proposals cite references that exist for the same candidate and requirement.
-- **Review.** A proposal's content is frozen, and it is reviewed once. Ledger items change only through an approved proposal made against the current revision.
+- **Review.** A proposal starts open, its content is frozen, and it is reviewed once, by a member of its workspace. Ledger items change only through an approved proposal made against the current revision.
 - **Append-only.** Revisions, source references, notes and audit events cannot be updated.
 - **Deletion.** Deleting a candidate removes all their records. A cited document or note cannot be deleted alone. Audit events remain, so they must never contain personal data.
 
-The checks and triggers are hand-written at the end of the [initial migration](../apps/api/prisma/migrations/20270102000000_init/migration.sql), because Prisma's schema language cannot express them. Prisma does not notice if they go missing, but `test/database.test.ts` does.
+The checks and triggers are hand-written at the end of each [migration](../apps/api/prisma/migrations), because Prisma's schema language cannot express them. Prisma does not notice if they go missing, but `test/database.test.ts` does.
 
 ## Approving a proposal
 
@@ -83,33 +85,34 @@ The checks and triggers are hand-written at the end of the [initial migration](.
 
 If step 2 finds a newer revision, everything rolls back and the proposal stays open. `rejectProposal` does step 1 as a rejection and adds an audit event.
 
-Both take a `reviewerId`. It must come from a verified session, never from a request body. That is why the endpoints are still `proposed`.
+Both take a `reviewerId`. The routes pass the verified user's ID, and the request has no field for it.
 
 ## Changing the database
 
 1. Edit `prisma/schema.prisma`, and the matching enum in `packages/shared` if there is one.
 2. With a development `DATABASE_URL` in `.env`, run `npx prisma migrate dev --create-only --name <change>` in `apps/api`, then read the SQL.
 3. New tables also need `ENABLE ROW LEVEL SECURITY` in the migration.
-4. Run `npm test`. Update the database test to load the new migration as well.
-5. Apply it with `npm run db:migrate:deploy -w @hireflow/api`.
+4. Run `npm test`. The database tests apply every migration in order.
+5. Run `npm run supabase:check`, agree on the target database, then apply it with `npm run db:migrate:deploy -w @hireflow/api`.
 
-To generate SQL without a database, `prisma migrate diff` still needs some `DATABASE_URL` set, even a fake one. Without it, Prisma 7.10 prints nothing and reports success.
+To generate SQL without a database, `prisma migrate diff` still needs some `DATABASE_URL` set, even a fake one on `localhost`. Without it, Prisma 7.10 prints nothing and reports success.
 
 ## Adding an endpoint
 
 1. Check its contract in `packages/shared/src/contracts/endpoints.ts`. Agree any change with the other developer.
-2. Write the controller. `parseRequest` validates the input and types it:
+2. Write a service function that takes `prisma`, the `workspaceId` and the input.
+3. Mount it in `routes/index.ts`. This checks the token, membership and input, and replaces the `501` response:
 
    ```ts
-   const { body } = parseRequest(endpoints.createJob, req);
+   mount(endpoints.createJob, ({ workspaceId, body }) => createJob(prisma, workspaceId, body));
    ```
 
-3. Mount the route behind `requireWorkspace` in `routes/index.ts`.
-4. Set the contract's `status` to `"implemented"`. This removes the `501` response. Update the contract test that lists implemented endpoints.
+4. Set the contract's `status` to `"implemented"`, and update the contract test that lists implemented endpoints.
 5. Call it from the web app. The response is validated and typed:
 
    ```ts
-   const job = await apiRequest(endpoints.createJob, { workspaceId, body });
+   const { api } = useAuth();
+   const job = await api(endpoints.createJob, { body });
    ```
 
 Until the endpoint exists, build the UI with fixtures such as `jobDetailFixture`.

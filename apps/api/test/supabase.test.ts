@@ -1,0 +1,137 @@
+import { execFile } from "node:child_process";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTokenVerifier } from "../src/services/token-verifier.js";
+import { runReviewCheck } from "../scripts/review-check.js";
+import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
+import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
+import { testApp } from "./helpers.js";
+import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
+import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
+import { testUsers } from "./support/users.js";
+
+const REF = "abcdefghijklmnopqrst";
+
+describe("project references", () => {
+  it("come from the API URL and both kinds of connection string", () => {
+    expect(projectRefFromUrl(`https://${REF}.supabase.co`)).toBe(REF);
+    const pooler = `postgresql://postgres.${REF}:pw@aws-0-x.pooler.supabase.com:5432/postgres`;
+    expect(projectRefFromDatabaseUrl(pooler)).toBe(REF);
+    expect(projectRefFromDatabaseUrl(`postgresql://postgres:pw@db.${REF}.supabase.co/postgres`)).toBe(
+      REF,
+    );
+    expect(projectRefFromDatabaseUrl("postgresql://postgres:pw@localhost/postgres")).toBeNull();
+  });
+});
+
+describe("with the local stand-in", () => {
+  let supabase: FakeSupabase;
+  let database: TestDatabase;
+
+  beforeAll(async () => {
+    [supabase, database] = await Promise.all([
+      startFakeSupabase(Object.values(testUsers)),
+      startTestDatabase(),
+    ]);
+  }, 60_000);
+  afterAll(async () => {
+    await Promise.all([supabase?.stop(), database?.stop()]);
+  });
+
+  it("stores, reads and deletes a document without replacing an existing one", async () => {
+    const storage = createDocumentStorage(supabase.url, "sb_secret_test");
+    const path = documentPath({ workspaceId: "w", ownerId: "o", documentId: "d" });
+    const bytes = new TextEncoder().encode("Synthetic resume");
+
+    await storage.upload(path, bytes, "text/plain");
+    expect(await storage.download(path)).toEqual(bytes);
+    await expect(storage.upload(path, bytes, "text/plain")).rejects.toThrow(/Could not store/);
+    await storage.remove([path]);
+    await expect(storage.download(path)).rejects.toThrow(/Could not read/);
+    expect(await storage.describeBucket()).toEqual({ isPublic: false });
+  });
+
+  const run = async (script: string, args: string[] = []) => {
+    const cwd = fileURLToPath(new URL("..", import.meta.url));
+    const env = {
+      ...process.env,
+      NODE_ENV: "test",
+      SUPABASE_URL: supabase.url,
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test",
+      DATABASE_URL: database.databaseUrl,
+    };
+    return promisify(execFile)(
+      process.execPath,
+      ["--import", "tsx", `scripts/${script}.ts`, ...args],
+      { cwd, env },
+    ).catch((error: { stdout: string; stderr: string }) => error);
+  };
+
+  it("grants access more than once without harm", async () => {
+    const args = [testUsers.newcomer.id, "demo", "Demo workspace"];
+    for (let i = 0; i < 2; i += 1) {
+      expect((await run("grant-access", args)).stdout).toContain('can now use workspace "demo"');
+    }
+    const members = await database.db.query("SELECT * FROM workspace_members");
+    expect(members.rows).toHaveLength(1);
+    expect((await run("grant-access", ["not-an-id", "demo"])).stderr).toContain("Usage:");
+  }, 30_000);
+
+  it("refuses to write to a project that was not named", async () => {
+    const { stdout, stderr } = await run("verify-review", ["another-project"]);
+    expect(stderr).toMatch(/Fill in|Name the project/);
+    expect(stdout).not.toContain("Your HireFlow email");
+  });
+
+  it("reports problems with a project without printing secrets", async () => {
+    supabase.state.bucketPublic = true;
+    const { stdout } = await run("check-supabase");
+    expect(stdout).toContain("PASS  Sign-in uses asymmetric signing keys");
+    expect(stdout).toContain("FAIL  The bucket is private");
+    // The stand-in is not a Supabase project, and the tests apply the SQL directly.
+    expect(stdout).toContain("FAIL  DATABASE_URL and SUPABASE_URL point to the same project");
+    expect(stdout).toContain("FAIL  The tables were not created by HireFlow");
+    expect(stdout).not.toContain("sb_secret_test");
+    expect(stdout).not.toContain(database.databaseUrl);
+  }, 30_000);
+
+  // Last: it keeps a connection open, and the stand-in database serves one client.
+  it("reviews synthetic evidence through the API and cleans up after itself", async () => {
+    await seedFixtures(database.prisma);
+    const { app } = testApp({
+      env: { DATABASE_URL: database.databaseUrl },
+      backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
+    });
+    const { server, port } = await new Promise<{ server: Server; port: number }>((resolve) => {
+      const listening = app.listen(0, () =>
+        resolve({ server: listening, port: (listening.address() as AddressInfo).port }),
+      );
+    });
+    const counts = async () => [
+      await database.prisma.workspace.count(),
+      await database.prisma.job.count(),
+      await database.prisma.evidenceChangeProposal.count(),
+    ];
+    const before = await counts();
+    try {
+      const lines: string[] = [];
+      const { id, email } = testUsers.recruiter;
+      const failures = await runReviewCheck({
+        prisma: database.prisma,
+        apiUrl: `http://localhost:${port}`,
+        token: await supabase.signToken({ sub: id, email }),
+        userId: id,
+        log: (line) => void lines.push(line),
+      });
+      expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual([]);
+      expect(failures).toBe(0);
+      expect(lines).toContain("KEPT  4 audit events, which hold no candidate data");
+      expect(await counts()).toEqual(before);
+    } finally {
+      server.close();
+    }
+  }, 40_000);
+});

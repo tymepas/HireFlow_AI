@@ -141,11 +141,27 @@ model Workspace {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  members     WorkspaceMember[]
   jobs        Job[]
   candidates  Candidate[]
   auditEvents AuditEvent[]
 
   @@map("workspaces")
+}
+
+/// Who may use a workspace. Every member can review evidence. The API checks this
+/// table on every request, so deleting a row removes access at once.
+model WorkspaceMember {
+  workspaceId String   @map("workspace_id") @db.Uuid
+  /// The Supabase Auth user ID. No foreign key, because Supabase owns auth.users.
+  userId      String   @map("user_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
 }
 
 model Job {
@@ -380,7 +396,7 @@ model EvidenceChangeProposal {
   origin                      EvidenceOrigin
   proposedAt                  DateTime       @default(now()) @map("proposed_at") @db.Timestamptz(3)
   reviewStatus                ReviewStatus   @default(proposed) @map("review_status")
-  /// The signed-in user. No foreign key until user accounts exist.
+  /// The verified Supabase user. A trigger requires workspace membership.
   reviewerId                  String?        @map("reviewer_id") @db.Uuid
   reviewedAt                  DateTime?      @map("reviewed_at") @db.Timestamptz(3)
   reviewerExplanation         String?        @map("reviewer_explanation")

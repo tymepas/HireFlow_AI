@@ -8,6 +8,7 @@ import type {
   Candidate,
   CandidateDetail,
   CandidateQueryResponse,
+  CurrentUser,
   EvaluationReport,
   EvidenceChangeProposal,
   EvidenceItem,
@@ -79,6 +80,11 @@ export const workspaceFixture: Workspace = {
   name: "Northwind Demo Workspace",
   slug: "northwind-demo",
   ...created,
+};
+
+export const currentUserFixture: CurrentUser = {
+  user: { id: fixtureIds.reviewer, email: "recruiter@example.com" },
+  workspaces: [workspaceFixture],
 };
 
 export const jobDescriptionText = `Senior Backend Engineer, Northwind Demo Labs

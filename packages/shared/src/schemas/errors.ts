@@ -15,6 +15,10 @@ export const ApiErrorCodeSchema = z.enum([
   "UNSUPPORTED_MEDIA_TYPE",
   "NOT_IMPLEMENTED",
   "AI_UNAVAILABLE",
+  /** Access tokens cannot be checked right now. Retry. */
+  "AUTH_UNAVAILABLE",
+  /** This server has no Supabase or database settings. */
+  "NOT_CONFIGURED",
   "AI_INVALID_OUTPUT",
   "INTERNAL_ERROR",
 ]);

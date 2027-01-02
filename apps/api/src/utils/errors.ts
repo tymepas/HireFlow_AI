@@ -15,6 +15,8 @@ export const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   NOT_IMPLEMENTED: 501,
   AI_INVALID_OUTPUT: 502,
   AI_UNAVAILABLE: 503,
+  AUTH_UNAVAILABLE: 503,
+  NOT_CONFIGURED: 503,
 };
 
 /** An expected failure. `message` and `details` are sent to the client. */

@@ -28,25 +28,27 @@ export class ApiRequestError extends Error {
 type Input<T> = T extends z.ZodType ? z.input<T> : undefined;
 type Output<T> = T extends z.ZodType ? z.output<T> : null;
 
+export type ApiResponse<C extends EndpointContract> = Output<C["response"]>;
+
 export interface ApiRequestOptions<C extends EndpointContract> {
   params?: Input<C["params"]>;
   query?: Input<C["query"]>;
   /** Use FormData for multipart endpoints. */
   body?: Input<C["body"]> | FormData;
   workspaceId?: string;
+  accessToken?: string;
   signal?: AbortSignal;
 }
 
 /**
- * Calls an endpoint from its shared contract and validates the response:
- *
- *   const page = await apiRequest(endpoints.listJobs, { workspaceId, query: { limit: 10 } });
+ * Calls an endpoint from its shared contract and validates the response. Screens
+ * should use `api` from useAuth() instead, which adds the token and workspace.
  */
 export async function apiRequest<const C extends EndpointContract>(
   contract: C,
   options: ApiRequestOptions<C> = {},
-): Promise<Output<C["response"]>> {
-  const { params, query, body, workspaceId, signal } = options;
+): Promise<ApiResponse<C>> {
+  const { params, query, body, workspaceId, accessToken, signal } = options;
   const url = new URL(
     `${API_URL}${buildPath(contract, params as Record<string, string> | undefined)}`,
   );
@@ -56,6 +58,7 @@ export async function apiRequest<const C extends EndpointContract>(
 
   const headers = new Headers();
   if (workspaceId) headers.set(WORKSPACE_HEADER, workspaceId);
+  if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
   const isForm = body instanceof FormData;
   // The browser sets the multipart boundary itself.
   if (body !== undefined && !isForm) headers.set("content-type", "application/json");
@@ -73,7 +76,7 @@ export async function apiRequest<const C extends EndpointContract>(
     throw new ApiRequestError("NETWORK_ERROR", "Could not reach the HireFlow API");
   }
 
-  if (response.status === 204) return null as Output<C["response"]>;
+  if (response.status === 204) return null as ApiResponse<C>;
 
   const payload: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
@@ -93,5 +96,5 @@ export async function apiRequest<const C extends EndpointContract>(
       response.status,
     );
   }
-  return result.data as Output<C["response"]>;
+  return result.data as ApiResponse<C>;
 }

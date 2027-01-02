@@ -1,6 +1,8 @@
 import { EVIDENCE_STATE_INFO, EvidenceStateSchema } from "@hireflow/shared";
 import { FileSearch } from "lucide-react";
+import Link from "next/link";
 import { ApiStatus } from "@/components/api-status";
+import { Button } from "@/components/ui/button";
 
 export default function HomePage() {
   return (
@@ -8,6 +10,9 @@ export default function HomePage() {
       <header className="flex items-center gap-2 py-6">
         <FileSearch aria-hidden className="size-5 text-accent-foreground" />
         <span className="font-semibold tracking-tight">HireFlow AI</span>
+        <Button asChild variant="outline" size="sm" className="ml-auto">
+          <Link href="/sign-in">Sign in</Link>
+        </Button>
       </header>
 
       <main className="flex-1 space-y-14 py-10 sm:py-16">
@@ -44,7 +49,8 @@ export default function HomePage() {
             Development status
           </h2>
           <p className="text-sm text-muted-foreground">
-            This is the project foundation. Jobs, candidates and interviews are not available yet.
+            This is the project foundation. You can sign in, but jobs, candidates and
+            interviews are not available yet.
           </p>
           <ApiStatus />
         </section>

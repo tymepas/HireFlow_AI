@@ -15,9 +15,24 @@ describe("endpoint contracts", () => {
     expect(contract.body !== null).toBe(contract.requestType === "json");
   });
 
-  it("marks only the health endpoint as implemented in Phase 1", () => {
+  it("lists exactly the endpoints that are implemented", () => {
     const implemented = all.filter(([, c]) => c.status === "implemented").map(([name]) => name);
-    expect(implemented).toEqual(["getHealth"]);
+    expect(implemented).toEqual([
+      "getHealth",
+      "getCurrentUser",
+      "listEvidenceProposals",
+      "getEvidenceProposal",
+      "approveEvidenceProposal",
+      "rejectEvidenceProposal",
+    ]);
+  });
+
+  it("requires workspace membership everywhere except health and the current user", () => {
+    const open = all.filter(([, c]) => c.access !== "workspace").map(([n, c]) => [n, c.access]);
+    expect(open).toEqual([
+      ["getHealth", "public"],
+      ["getCurrentUser", "user"],
+    ]);
   });
 
   it("builds paths and refuses missing parameters", () => {

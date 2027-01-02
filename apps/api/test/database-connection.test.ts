@@ -1,0 +1,162 @@
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { cliDatabaseUrl, connectionConfig } from "../src/config/database-connection.js";
+import { createPrismaClient } from "../src/repositories/prisma.js";
+import { createAuthority, startTlsServer } from "./support/tls.js";
+
+const REMOTE = "postgresql://u:p@db.example.com:5432/postgres";
+const LOCAL = "postgresql://u:p@localhost:5432/postgres";
+const VERIFIED = { ca: "CERT", rejectUnauthorized: true };
+const UNVERIFIED = { rejectUnauthorized: false };
+const config = (url: string, nodeEnv?: string, caCertificate?: string) =>
+  connectionConfig(url, { nodeEnv, caCertificate });
+
+describe("the rules for database connections", () => {
+  it.each(["development", "test"])("allow an unverified remote server in %s", (nodeEnv) => {
+    expect(config(REMOTE, nodeEnv).ssl).toEqual(UNVERIFIED);
+  });
+
+  it.each(["production", "staging", "", undefined])(
+    "require a certificate for a remote server when NODE_ENV is %j",
+    (nodeEnv) => {
+      expect(() => config(REMOTE, nodeEnv)).toThrow(/DATABASE_CA_CERT is required/);
+      expect(config(REMOTE, nodeEnv, "CERT").ssl).toEqual(VERIFIED);
+    },
+  );
+
+  it("always verify when there is a certificate", () => {
+    expect(config(REMOTE, "development", "CERT").ssl).toEqual(VERIFIED);
+  });
+
+  it.each(["localhost", "127.0.0.1", "[::1]"])("do not need TLS on %s", (host) => {
+    for (const nodeEnv of ["development", "test", undefined]) {
+      expect(config(`postgresql://u:p@${host}:5432/postgres`, nodeEnv).ssl).toBe(false);
+    }
+  });
+
+  it("tell the Prisma CLI the same", () => {
+    const sslFor = (url: string, nodeEnv?: string) =>
+      new URL(cliDatabaseUrl(url, { nodeEnv }, () => "ca.pem")).search;
+    expect(sslFor(LOCAL)).toBe("?sslmode=disable");
+    expect(sslFor(REMOTE, "development")).toBe("?sslmode=require");
+  });
+
+  it("have no exception for localhost in production", () => {
+    expect(() => config(LOCAL, "production")).toThrow(/DATABASE_CA_CERT is required/);
+    expect(config(LOCAL, "production", "CERT").ssl).toEqual(VERIFIED);
+  });
+
+  it("do not treat a remote `host` parameter as local", () => {
+    const url = `${LOCAL}?host=db.example.com`;
+    expect(config(url, "development").ssl).toEqual(UNVERIFIED);
+    expect(() => config(url)).toThrow(/DATABASE_CA_CERT is required/);
+  });
+
+  it.each(["sslmode=verify-full", "sslmode=verify-ca", "sslrootcert=ca.pem", "sslaccept=strict"])(
+    "never weaken %s, not even on localhost",
+    (parameter) => {
+      for (const url of [REMOTE, LOCAL]) {
+        for (const nodeEnv of ["development", "test", "production", undefined]) {
+          expect(() => config(`${url}?${parameter}`, nodeEnv)).toThrow(/asks to verify the server/);
+          expect(config(`${url}?${parameter}`, nodeEnv, "CERT").ssl).toEqual(VERIFIED);
+        }
+      }
+    },
+  );
+
+  it.each(["ssl=0", "ssl=true", "sslmode=disable", "sslmode=no-verify", "sslaccept=accept_invalid_certs"])(
+    "cannot be turned off with %s",
+    (parameter) => {
+      // The driver lets the URL override the `ssl` setting, so nothing may be left in it.
+      const { connectionString, ssl } = config(`${REMOTE}?${parameter}&a=1`, "production", "CERT");
+      expect(connectionString).toBe(`${REMOTE}?a=1`);
+      expect(ssl).toEqual(VERIFIED);
+
+      const cli = new URL(
+        cliDatabaseUrl(`${REMOTE}?${parameter}`, { nodeEnv: "production", caCertificate: "CERT" }, () => "ca.pem"),
+      );
+      expect(Object.fromEntries(cli.searchParams)).toEqual({
+        sslmode: "require",
+        sslaccept: "strict",
+        sslcert: "ca.pem",
+      });
+    },
+  );
+
+  it("never repeat the connection string in an error", () => {
+    expect(() => config("postgresql://u:hunter2@db.example.com/postgres")).toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining("hunter2") }),
+    );
+  });
+});
+
+describe("real TLS connections", () => {
+  const authority = createAuthority("Trusted Test CA");
+  const otherAuthority = createAuthority("Other Test CA");
+
+  /** Any database command will do. This one only reads, and needs the connection settings. */
+  const prismaCli = (env: Record<string, string>, args = ["migrate", "status"]) =>
+    new Promise<string>((resolve) => {
+      const cli = createRequire(import.meta.url).resolve("prisma/build/index.js");
+      const cwd = fileURLToPath(new URL("..", import.meta.url));
+      // Empty values also keep a developer's own .env out of the test.
+      const clean = { NODE_ENV: "", DATABASE_CA_CERT: "", CHECKPOINT_DISABLE: "1", NO_COLOR: "1" };
+      execFile(
+        process.execPath,
+        [cli, ...args],
+        { cwd, env: { ...process.env, ...clean, ...env } },
+        (_error, stdout, stderr) => resolve(stdout + stderr),
+      );
+    });
+
+  const clients = {
+    "the API": async (url: string, nodeEnv: string, caCertificate: string) => {
+      const prisma = createPrismaClient(url, { nodeEnv, caCertificate, maxConnections: 1 });
+      await prisma.$queryRaw`SELECT 1`.catch(() => undefined);
+      await prisma.$disconnect();
+    },
+    "the Prisma CLI": (url: string, nodeEnv: string, caCertificate: string) =>
+      prismaCli({ DATABASE_URL: url, NODE_ENV: nodeEnv, DATABASE_CA_CERT: caCertificate }),
+  };
+
+  describe.each(Object.entries(clients))("from %s", (_name, connect) => {
+    it.each([
+      ["log in to a server with a valid certificate", "localhost", authority, "login"],
+      ["refuse a certificate from another authority", "localhost", otherAuthority, "connection"],
+      ["refuse a certificate for another host name", "db.example.com", authority, "connection"],
+    ] as const)("%s", async (_title, host, trusted, reached) => {
+      const server = await startTlsServer(authority.issue(host));
+      const url = `postgresql://u:p@localhost:${server.port}/postgres`;
+      await connect(url, "production", trusted.certificate);
+      expect(server.reached()).toBe(reached);
+      await connect(`${url}?sslmode=verify-full`, "development", trusted.certificate);
+      expect(server.reached()).toBe(reached);
+      await server.stop();
+    }, 30_000);
+  });
+
+  it("are not attempted by the Prisma CLI when the certificate is missing", async () => {
+    const server = await startTlsServer(authority.issue("localhost"));
+    const url = `postgresql://u:hunter2@localhost:${server.port}/postgres`;
+    const outputs = await Promise.all([
+      prismaCli({ DATABASE_URL: url, NODE_ENV: "production" }),
+      prismaCli({ DATABASE_URL: url, NODE_ENV: "production" }, ["migrate", "deploy"]),
+      prismaCli({ DATABASE_URL: `${url}?sslmode=verify-full`, NODE_ENV: "development" }),
+      // Forgetting NODE_ENV must not weaken a remote migration.
+      prismaCli({ DATABASE_URL: `${url}&host=db.example.com`.replace("&", "?") }, ["migrate", "deploy"]),
+    ]);
+    for (const output of outputs) {
+      expect(output).toContain("DATABASE_CA_CERT");
+      expect(output).not.toContain("hunter2");
+    }
+    expect(server.reached()).toBe("nothing");
+    await server.stop();
+  }, 30_000);
+
+  it("are not needed to validate the schema", async () => {
+    const output = await prismaCli({ DATABASE_URL: REMOTE, NODE_ENV: "production" }, ["validate"]);
+    expect(output).toContain("is valid");
+  }, 30_000);
+});

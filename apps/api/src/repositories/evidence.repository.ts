@@ -1,3 +1,4 @@
+import type { ReviewStatus } from "@hireflow/shared";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
 
@@ -102,3 +103,62 @@ export const approveProposal = (prisma: PrismaClient, review: ProposalReview) =>
 /** Closes a proposal without touching the ledger. Works on stale proposals too. */
 export const rejectProposal = (prisma: PrismaClient, review: ProposalReview) =>
   prisma.$transaction((tx) => recordReview(tx, review, "rejected"));
+
+export const findProposal = (prisma: PrismaClient, workspaceId: string, proposalId: string) =>
+  prisma.evidenceChangeProposal.findFirst({ where: { id: proposalId, workspaceId } });
+
+export interface ProposalFilter {
+  take: number;
+  cursor?: string | undefined;
+  candidateId?: string | undefined;
+  jobId?: string | undefined;
+  reviewStatus?: ReviewStatus | undefined;
+}
+
+/**
+ * Newest first, using keyset pagination on `(proposedAt, id)`.
+ *
+ * The cursor is resolved within the workspace independently of any filter so
+ * that approving or rejecting the cursor proposal between pages never causes a
+ * row to be skipped or duplicated.
+ */
+export async function findProposals(
+  prisma: PrismaClient,
+  workspaceId: string,
+  { take, cursor, candidateId, jobId, reviewStatus }: ProposalFilter,
+) {
+  let keysetBoundary: { proposedAt: Date; id: string } | undefined;
+
+  if (cursor) {
+    const row = await prisma.evidenceChangeProposal.findFirst({
+      where: { id: cursor, workspaceId },
+      select: { proposedAt: true, id: true },
+    });
+    if (!row) return [];
+    keysetBoundary = row;
+  }
+
+  return prisma.evidenceChangeProposal.findMany({
+    where: {
+      workspaceId,
+      ...(candidateId ? { candidateId } : {}),
+      ...(reviewStatus ? { reviewStatus } : {}),
+      ...(jobId ? { evidenceItem: { ledger: { jobId } } } : {}),
+      ...(keysetBoundary
+        ? {
+            OR: [
+              { proposedAt: { lt: keysetBoundary.proposedAt } },
+              { proposedAt: keysetBoundary.proposedAt, id: { lt: keysetBoundary.id } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: [{ proposedAt: "desc" }, { id: "desc" }],
+    take,
+  });
+}
+
+export const findSourceReferences = (prisma: PrismaClient, workspaceId: string, ids: string[]) =>
+  ids.length === 0
+    ? Promise.resolve([])
+    : prisma.sourceReference.findMany({ where: { workspaceId, id: { in: ids } } });

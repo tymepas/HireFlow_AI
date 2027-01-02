@@ -27,6 +27,7 @@ export const EnvSchema = z
     ANTHROPIC_API_KEY: optional(z.string()),
     ANTHROPIC_MODEL: optional(z.string()),
     DATABASE_URL: optional(z.url({ protocol: /^postgres(ql)?$/ })),
+    DATABASE_CA_CERT: optional(z.string().includes("BEGIN CERTIFICATE")),
     SUPABASE_URL: optional(z.url({ protocol: /^https?$/ })),
     SUPABASE_SERVICE_ROLE_KEY: optional(z.string()),
   })
@@ -41,7 +42,7 @@ export const EnvSchema = z
     }
     if (env.NODE_ENV === "production") {
       requireKeys(
-        ["DATABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"],
+        ["DATABASE_URL", "DATABASE_CA_CERT", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"],
         "Required in production",
       );
     }
