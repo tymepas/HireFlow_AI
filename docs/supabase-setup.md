@@ -144,7 +144,7 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 
 | Check | Result |
 | --- | --- |
-| `supabase:check` | 9 passed, and the Data API was inconclusive. See [below](#migration-history-and-the-data-api) |
+| `supabase:check` | 9 of 9 passed. The Data API was confirmed off in the dashboard. See [below](#migration-history-and-the-data-api) |
 | `supabase:verify-review` | 28 of 28 passed |
 | `supabase:verify-resumes` | 33 of 33 passed |
 | `supabase:verify-queries` | 24 of 24 passed |
@@ -158,4 +158,4 @@ Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candi
 
 On 2 January 2027, `protect_migration_history` was applied to the development project with Garvit's approval. The public API roles lost all access to Prisma's history table, and every record stayed the same.
 
-The Data API was on earlier that day. It has since stopped serving requests, but its answer does not prove that the setting is off, so `supabase:check` says `INCONCLUSIVE`. **Confirm it in the dashboard,** under **Integrations > Data API**.
+The Data API was on earlier that day. **Garvit then confirmed in the dashboard that it is off.** `supabase:check` still says `INCONCLUSIVE` about it, and always will, because no answer proves that the setting is off.

@@ -3,10 +3,11 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type { SourcePassage } from "@hireflow/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readDataApi } from "../scripts/data-api.js";
 import { runInterviewCheck } from "../scripts/interview-check.js";
-import { runQueryCheck } from "../scripts/query-check.js";
+import { createSourceCheck, runQueryCheck } from "../scripts/query-check.js";
 import { runResumeCheck } from "../scripts/resume-check.js";
 import { runReviewCheck } from "../scripts/review-check.js";
 import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
@@ -51,6 +52,52 @@ describe("what an answer from the Data API proves", () => {
 
   it("is nothing certain when it does not answer", () => {
     expect(readDataApi(null)).toEqual({ isOn: false, detail: "It did not answer" });
+  });
+});
+
+describe("checking the source of a passage", () => {
+  const isInSource = createSourceCheck(
+    [
+      { id: "resume-1", candidateId: "asha", text: "Built TypeScript APIs." },
+      { id: "resume-2", candidateId: "bruno", text: "Operated Kubernetes clusters." },
+    ],
+    [
+      { id: "note-1", candidateId: "asha", text: "Deployed two services to Kubernetes." },
+      { id: "note-2", candidateId: "bruno", text: "Mentored two engineers." },
+    ],
+  );
+  const resume = (sourceDocumentId: string, passage: string): SourcePassage => ({
+    sourceType: "resume",
+    sourceDocumentId,
+    interviewNoteId: null,
+    page: null,
+    section: null,
+    passage,
+  });
+  const note = (interviewNoteId: string, passage: string): SourcePassage => ({
+    sourceType: "interview_note",
+    sourceDocumentId: null,
+    interviewNoteId,
+    page: null,
+    section: null,
+    passage,
+  });
+
+  it("accepts a candidate's own resume and interview note", () => {
+    expect(isInSource("asha", resume("resume-1", "Built TypeScript APIs"))).toBe(true);
+    expect(isInSource("asha", note("note-1", "Deployed two services"))).toBe(true);
+  });
+
+  it.each([
+    ["a passage that is not in the note", note("note-1", "Led a team")],
+    ["another candidate's note", note("note-2", "Mentored two engineers")],
+    ["another candidate's resume", resume("resume-2", "Operated Kubernetes clusters")],
+    ["a note's words cited as the resume", resume("resume-1", "Deployed two services")],
+    ["a resume's words cited as the note", note("note-1", "Built TypeScript APIs")],
+    ["a note's ID cited as a resume", resume("note-1", "Deployed two services")],
+    ["an unknown note", note("note-9", "Deployed two services")],
+  ])("refuses %s", (_name, source) => {
+    expect(isInSource("asha", source)).toBe(false);
   });
 });
 
@@ -224,6 +271,18 @@ describe("with the local stand-in", () => {
       lines = [];
       expect(await runInterviewCheck(options)).toBe(0);
       expect(lines.join()).toContain("Nothing was changed");
+    }, 40_000);
+
+    it("answer questions about evidence that came from an interview note", async () => {
+      // Runs after the interview check, which approved one such suggestion.
+      const fromNotes = await database.prisma.evidenceItem.findMany({
+        where: { origin: "INTERVIEW_UPDATE", ledger: { job: { workspace: { slug: "northwind-demo" } } } },
+      });
+      expect(fromNotes.map(({ state }) => state)).toEqual(["partial"]);
+
+      const failures = await runQueryCheck({ ...common, workspaceSlug: "northwind-demo" });
+      expect(failed()).toEqual([]);
+      expect(failures).toBe(0);
     }, 40_000);
   });
 });

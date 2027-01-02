@@ -132,7 +132,7 @@ Resume Intelligence, Evidence Mapping and the question helper have prompts, and 
 | Forged or stolen identity | Signature, issuer, audience and expiry checks on every token. The reviewer never comes from the request | Working. A stolen token works until it expires |
 | Hiring recommendations | Strict schemas reject score, rank and decision fields | Working |
 | One workspace reading another's data | Membership check on every request, and composite foreign keys. Every query must filter by `workspaceId` | Working for the endpoints that exist |
-| Supabase's public REST API | It should be off. Row level security is on for every table, with no policies, and a migration closes Prisma's history table | Row level security and the migration are in place in the development project. Check in the dashboard that the API is off |
+| Supabase's public REST API | It should be off. Row level security is on for every table, with no policies, and a migration closes Prisma's history table | All three are in place in the development project. Production is not set up yet |
 | Secrets in the browser or Git | Keys exist only in the API. The web build stops if a public variable holds a Supabase secret key. `.gitignore` covers environment files | Working |
 | Personal data in logs | Logs hold IDs, route patterns and status codes. Unexpected error messages are left out | Working |
 | Large or malformed requests | 256 KB JSON limit and contract validation | Working |
