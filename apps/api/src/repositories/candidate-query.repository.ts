@@ -15,13 +15,14 @@ export const findRequirementTexts = (
 /**
  * Everything a question can be answered from, for one workspace and, if given, one
  * job. Read-only. Waiting suggestions are counted but never loaded, so they cannot
- * end up in an answer.
+ * end up in an answer. `total` and `unread` count the whole pool, however few
+ * candidates are loaded.
  */
 export async function loadCandidatePool(
   prisma: PrismaClient,
   workspaceId: string,
   jobId: string | null,
-  take: number,
+  { take, onlyUnread }: { take: number; onlyUnread: boolean },
 ) {
   const ledgerScope = { workspaceId, ...(jobId ? { jobId } : {}) };
   const waiting = {
@@ -29,9 +30,11 @@ export async function loadCandidatePool(
     reviewStatus: "proposed" as const,
     ...(jobId ? { evidenceItem: { ledger: { jobId } } } : {}),
   };
-  const [candidates, suggestions, suggestedConflicts] = await Promise.all([
+  const everyone = { workspaceId, ...(jobId ? { ledgers: { some: ledgerScope } } : {}) };
+  const notRead = { ...everyone, status: { not: "READY" as const } };
+  const [candidates, total, unread, suggestions, suggestedConflicts] = await Promise.all([
     prisma.candidate.findMany({
-      where: { workspaceId, ...(jobId ? { ledgers: { some: ledgerScope } } : {}) },
+      where: onlyUnread ? notRead : everyone,
       orderBy: [{ displayName: "asc" }, { id: "asc" }],
       take,
       select: {
@@ -56,10 +59,12 @@ export async function loadCandidatePool(
         },
       },
     }),
+    prisma.candidate.count({ where: everyone }),
+    prisma.candidate.count({ where: notRead }),
     prisma.evidenceChangeProposal.count({ where: waiting }),
     prisma.evidenceChangeProposal.count({ where: { ...waiting, proposedHasConflict: true } }),
   ]);
-  return { candidates, suggestions, suggestedConflicts };
+  return { candidates, total, unread, suggestions, suggestedConflicts };
 }
 export type CandidatePool = Awaited<ReturnType<typeof loadCandidatePool>>;
 export type PoolCandidate = CandidatePool["candidates"][number];

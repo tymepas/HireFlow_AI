@@ -29,18 +29,25 @@ type Result = ResumeUploadResponse["results"][number];
  * Stores each resume and creates its candidate and ledger. Files are handled one
  * at a time, and one bad file does not affect the others. The profile is extracted
  * by a separate request, so a slow model cannot make an upload time out.
+ *
+ * When the client disconnects, the file being read is given up and the rest are not
+ * started. Files that were already saved stay: uploading them again is safe.
  */
 export async function uploadResumes(
   dependencies: Dependencies,
   context: AuditContext,
   jobId: string,
   files: UploadedFile[],
+  signal: AbortSignal,
 ): Promise<ResumeUploadResponse> {
   const job = await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId);
   if (!job) throw new AppError("NOT_FOUND", "Job not found");
 
   const results: Result[] = [];
-  for (const file of files) results.push(await acceptFile(dependencies, context, job, file));
+  for (const file of files) {
+    signal.throwIfAborted();
+    results.push(await acceptFile(dependencies, context, job, file, signal));
+  }
   return { results };
 }
 
@@ -49,6 +56,7 @@ async function acceptFile(
   context: AuditContext,
   job: JobWithRequirements,
   file: UploadedFile,
+  signal: AbortSignal,
 ): Promise<Result> {
   const fileName = safeFileName(file.name);
   const reject = (reason: Extract<Result, { outcome: "REJECTED" }>["reason"]): Result => ({
@@ -60,15 +68,21 @@ async function acceptFile(
 
   let extracted;
   try {
-    extracted = await extractDocument(fileName, file.bytes);
+    extracted = await extractDocument(fileName, file.bytes, signal);
   } catch (error) {
-    if (error instanceof DocumentRejectedError) return reject(error.reason);
-    throw error;
+    if (!(error instanceof DocumentRejectedError)) throw error;
+    if (error.reason === "BUSY" && error.cause instanceof Error) {
+      // The cause is written by isolated.ts and never holds text from the file.
+      logger.error({ requestId: context.requestId, why: error.cause.message }, "could not read a document");
+    }
+    return reject(error.reason);
   }
 
   const { workspaceId } = context;
   const sha256 = createHash("sha256").update(file.bytes).digest("hex");
   const known = await findCandidateByResume(prisma, workspaceId, sha256);
+  // The last moment at which nothing has been written yet.
+  signal.throwIfAborted();
   if (known) return (await addToJob(prisma, context, job, known, fileName)) ?? reject("DUPLICATE");
 
   const candidateId = randomUUID();
@@ -87,7 +101,12 @@ async function acceptFile(
     await removeFile();
     return reject("STORAGE_FAILED");
   }
+  if (signal.aborted) {
+    await removeFile();
+    throw signal.reason;
+  }
 
+  // From here on it is finished even without a client, so that it is saved as a whole.
   let saved: CandidateWithDetail | "ALREADY_SAVED";
   try {
     saved = await prisma.$transaction(async (tx) => {

@@ -1,5 +1,5 @@
 import type { InterviewIntelligenceInput, QuestionSuggestion } from "../../agents/contracts.js";
-import { mockEvidenceMapping, readAnswer, sentencesAbout } from "./evidence-mapping.js";
+import { mockEvidenceMapping, sentencesAbout } from "./evidence-mapping.js";
 
 type Requirement = InterviewIntelligenceInput["requirements"][number];
 
@@ -71,13 +71,13 @@ function followUp(input: InterviewIntelligenceInput, note: InterviewIntelligence
   // The requirement that was asked about, or else the first one the note mentions.
   const asked = input.requirements.filter(({ id }) => id === note.requirementId);
   for (const requirement of [...asked, ...input.requirements]) {
-    const sentence = sentencesAbout(requirement, note)[0]?.line.text;
-    if (!sentence) continue;
-    const { ask, why } = FOLLOW_UPS[readAnswer(sentence)];
+    const [said] = sentencesAbout(requirement, note);
+    if (!said) continue;
+    const { ask, why } = FOLLOW_UPS[said.answer];
     return {
       requirementId: requirement.id,
       noteId: note.id,
-      text: ask(quoted(sentence), requirement.label),
+      text: ask(quoted(said.passage.text), requirement.label),
       rationale: why,
     };
   }
