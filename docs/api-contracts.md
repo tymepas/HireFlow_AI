@@ -113,7 +113,7 @@ Approve returns the proposal, the updated item and the new `ledgerVersion`. Reje
 
 ## Resume upload
 
-Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The type is decided by the contents and must match the extension. Files succeed or fail separately: the response is `201` with one result per file, in order.
+Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The type is decided by the contents and must match the extension. Files succeed or fail separately: the response is `201` with one result per file, in order. A request that is malformed or cut short is refused as a whole with `400 VALIDATION_ERROR`, and nothing from it is saved. See the [limits](upload-limits.md).
 
 | Reason | Meaning |
 | --- | --- |
@@ -123,9 +123,10 @@ Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The 
 | `CORRUPTED` | Damaged, or text that is not UTF-8 |
 | `ENCRYPTED` | Password-protected, or an old `.doc` file |
 | `NO_TEXT` | A scan without a text layer |
-| `TOO_LONG` | Over 30 pages or 60,000 characters |
+| `TOO_LONG` | Over 30 pages or 60,000 characters, or a PDF or Word file that is too complex to read safely |
 | `DUPLICATE` | The same file is already there for this job |
 | `STORAGE_FAILED` | Could not be saved. Nothing was kept, so try again |
+| `BUSY` | The server could not read it now. Nothing was kept, so try again in a moment |
 
 An accepted candidate has the status `PROCESSING` and no profile. Call `processCandidate` next. It is safe to repeat: a finished candidate is returned unchanged, a failed one is tried again, and `409 CONFLICT` means a run is already active.
 
@@ -152,7 +153,7 @@ All four return `200`. Each match has one or more findings, and `basis` says whe
 | `RESUME` | The resume says so. Nobody has reviewed it | At least one |
 | `NOT_READ` | The resume has not been read, so nothing is known | None |
 
-Waiting suggestions never appear as findings. `limitations` says how many there are, and how many resumes could not be searched. Matches are alphabetical. `interpretedBy` is `RULES` in mock mode and `MODEL` in live mode.
+Waiting suggestions never appear as findings. `limitations` says how many there are, how many resumes could not be searched, and how many candidates only deny the topic. **Always show the limitations:** they also say when a match is unclear, when an entry has no source, and when a list is not complete. Matches are alphabetical. `interpretedBy` is `RULES` in mock mode and `MODEL` in live mode.
 
 ## Fixtures
 

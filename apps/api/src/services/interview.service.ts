@@ -303,6 +303,9 @@ async function saveQuestions(
     const added = suggestions.filter(({ text, requirementId }) => {
       if (texts.has(text) || (kind === "INITIAL" && asked.has(requirementId))) return false;
       texts.add(text);
+      if (kind === "INITIAL") {
+        asked.add(requirementId);
+      }
       return true;
     });
     if (added.length === 0) return [];

@@ -75,7 +75,8 @@ flowchart TD
 
 Upload, reading and mapping are separate requests. A slow or failed model call never loses a file, and each step can be repeated safely:
 
-- A file that cannot be saved leaves nothing behind in storage or the database.
+- A file that cannot be saved leaves nothing behind in storage or the database. Neither does an upload that is cut short.
+- PDF and Word files are read in a separate process with little memory. See the [upload limits](upload-limits.md).
 - The same file is not added twice. Uploaded for another job, it reuses the candidate.
 - A failed or abandoned reading can be started again. Two at once cannot run.
 - Mapping again does not repeat a suggestion that is approved, waiting or rejected, unless the evidence has changed since.
@@ -97,9 +98,31 @@ A model never answers a question and never sees a candidate. In live mode it wou
 
 Questions **fail closed**. Code checks each one before and after any model sees it:
 
-1. Rankings, hiring decisions and personal characteristics are declined. These are patterns, and they will miss some wordings.
+1. Rankings, hiring decisions and personal characteristics are declined. **A job's requirements never change this.** "Indian GST filing" can be searched for as a whole, because it is work, but "Indian" cannot, even when a requirement contains it.
 2. Every word must be question wording, a supported status, or a term from the job's requirements or a list of common skills and kinds of work. Otherwise nothing is searched, and the answer names the word. So "Who speaks Hindi?" finds nothing, although no pattern mentions it.
-3. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
+3. A word that says what people are or have must be a common skill or kind of work: "Who is X?", "Is anyone X?", "X candidates", "people from X", "Who has X?". A requirement is not enough. This catches identity words that no list has. "Who has X experience?" and "Who mentions X?" are about work.
+4. Words such as "not", "except" and "only" are never a topic, because ignoring them would reverse the question.
+5. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
+
+These lists will never be complete. One gap is known: an unlisted identity word can still be searched for as "Who mentions X?" when a requirement contains it.
+
+**Combining:** "A and B" needs something for both, and "A or B" for one of them. "&" and "+" between topics mean "and", and "any of A, B and C" means "or". This is the same for topics and for evidence states. Questions with two meanings are not answered:
+
+- "A and B or C", "A, B" and "A/B". Terms such as "CI/CD" and "C++" are one topic.
+- "supported A and missing B", and "mentions A and has no approved evidence for B". A search has one status, and it is about every topic in the question.
+
+**What counts as a match:**
+
+- An approved entry needs a source passage. Without one it is only a status, and appears only when the question asks for that status.
+- A resume line that denies the skill is not a match. The answer says how many candidates were left out for this reason.
+- "Learning Kubernetes" is a match, but the finding says that it is limited.
+- "Excel" and "Go" count only where the tool is meant.
+
+**Limits:** the first 200 candidates by name are searched and 50 matches are shown. When there are more, the answer itself says so. Unread resumes are always counted in the whole pool.
+
+**Contact details** are left out of names, summaries and passages: email addresses, also as "asha [at] example [dot] com", phone numbers in any digits and with any separator, and LinkedIn profiles. "Kubernetes @ Spotify, 2019-2023" and "@angular/core" stay.
+
+When a cited passage has contact details in it, only the parts with the evidence are shown. Each part is word for word in its source and must say the same as in the whole passage, because "Kubernetes" cut out of "No experience with <address> Kubernetes" would claim the opposite. If no part qualifies, the entry is left out and the answer says so.
 
 The cost is that a real skill is not searchable when it is neither in the job's requirements nor on the list. Add it to the requirements, or to `queries/vocabulary.ts`.
 
@@ -119,6 +142,19 @@ Each agent is one model call with a strict Zod output schema. TypeScript control
 A small helper, `candidate-query`, interprets pool questions. It is not counted among the four, because it never handles evidence.
 
 Resume Intelligence, Evidence Mapping and the question helper have prompts, and mocks that apply word rules to the real input. The question prompt has not been tried on the live model. The other two are contracts with fixed mock output. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
+
+The mock rules look at the sentence around a skill, not only its name. They prefer to claim too little:
+
+| The resume says | Profile | Evidence |
+| --- | --- | --- |
+| "Ran Kubernetes in production" | Skill | Supported or partial |
+| "Familiar with Kubernetes", "Assisted with Kubernetes" | Skill, with the quote | Unclear |
+| "Learning Kubernetes", "Interested in Kubernetes" | Not a skill | Unclear |
+| "No Kubernetes experience", "Kubernetes: 0 years", "Kubernetes: N/A", or an item under "Skills I do not have:" | Not a skill | Unclear, and the summary says that it was denied |
+| One passage claims it and another denies it | Skill, with the quote | Unclear, with a conflict |
+| "Excel at teamwork", "Spring 2021", "go live" | Not a skill | None |
+
+They cover common English wordings, not every one. A person still reviews each suggestion next to its quote.
 
 `ANTHROPIC_MODEL` has no default. Pick a current model and check it with a small live test before relying on it. Models differ in which request options they accept.
 

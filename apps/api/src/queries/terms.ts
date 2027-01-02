@@ -23,11 +23,21 @@ function stem(original: string): string {
   return word;
 }
 
-/** The comparable words of a text, in order. */
-export const termsOf = (text: string): string[] =>
-  (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}+#.]*/gu) ?? [])
-    .map((word) => word.replace(/\.+$/, ""))
-    .map(stem);
+export interface Term {
+  term: string;
+  /** As written, in lower case. */
+  word: string;
+  /** Where the word starts. */
+  at: number;
+}
+
+/** The comparable words of a text and where they are, in order. */
+export const termsAt = (text: string): Term[] =>
+  [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}+#.]*/gu)].map((match) => {
+    const word = match[0].normalize("NFKC").toLowerCase().replace(/\.+$/, "");
+    return { term: stem(word), word, at: match.index };
+  });
+export const termsOf = (text: string): string[] => termsAt(text).map(({ term }) => term);
 
 /** Whether a text contains every word of a topic, in any order. */
 export const mentions = (text: string, topic: string): boolean => {

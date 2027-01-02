@@ -15,23 +15,38 @@ function normalize(text: string): { value: string; offsets: number[] } {
   let value = "";
   const offsets: number[] = [];
   let offset = 0;
+  // Spaces at the start are dropped too. Looking at `value` itself here would be slow.
+  let afterSpace = true;
   for (const character of text) {
-    const mapped = character
-      .normalize("NFKC")
-      .replace(/[\u2018\u2019]/g, "'")
-      .replace(/[\u201c\u201d]/g, '"')
-      .replace(/[\u2010-\u2015\u2212]/g, "-")
-      .replace(/\s+/g, " ")
-      .toLowerCase();
+    const code = character.charCodeAt(0);
+    // Plain ASCII needs none of the work below, and it is most of every document.
+    const mapped =
+      code > 32 && code < 127
+        ? character.toLowerCase()
+        : character
+            .normalize("NFKC")
+            .replace(/[\u2018\u2019]/g, "'")
+            .replace(/[\u201c\u201d]/g, '"')
+            .replace(/[\u2010-\u2015\u2212]/g, "-")
+            .replace(/\s+/g, " ")
+            .toLowerCase();
     for (const unit of mapped) {
-      if (!(unit === " " && (value === "" || value.endsWith(" ")))) {
+      if (!(unit === " " && afterSpace)) {
         value += unit;
+        afterSpace = unit === " ";
         for (let i = 0; i < unit.length; i += 1) offsets.push(offset);
       }
     }
     offset += character.length;
   }
   return { value, offsets };
+}
+
+/** Many quotes are looked up in one document, and normalizing a long one is slow. */
+let latest = { text: "", normalized: normalize("") };
+function normalizeSource(text: string) {
+  if (latest.text !== text) latest = { text, normalized: normalize(text) };
+  return latest.normalized;
 }
 
 const isWordCharacter = (character: string | undefined) =>
@@ -58,7 +73,7 @@ export interface FoundPassage {
 
 /** Returns null unless the passage really appears in the text. */
 export function findPassage(text: string, passage: string): FoundPassage | null {
-  const source = normalize(text);
+  const source = normalizeSource(text);
   const wanted = normalize(passage).value.trim();
   if (wanted.length < 2) return null;
   const at = findWhole(source.value, wanted);

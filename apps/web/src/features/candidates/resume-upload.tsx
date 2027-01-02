@@ -19,9 +19,10 @@ const REJECTION: Record<ResumeRejection, string> = {
   CORRUPTED: "The file is damaged and could not be read.",
   ENCRYPTED: "Password-protected, or an old .doc file. Save it as an unprotected PDF or DOCX.",
   NO_TEXT: "This looks like a scan. Scanned resumes are not supported: upload a file with real text.",
-  TOO_LONG: "Too long for a resume.",
+  TOO_LONG: "Too long or too complex for a resume.",
   DUPLICATE: "Already uploaded for this job.",
   STORAGE_FAILED: "The file could not be saved. Try again.",
+  BUSY: "The server is busy. Try this file again in a moment.",
 };
 
 interface Row {

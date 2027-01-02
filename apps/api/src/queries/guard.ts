@@ -1,4 +1,5 @@
 import { looksLikeInstruction } from "../services/source-verification.service.js";
+import { isProtected } from "./protected.js";
 
 export type RefusalReason = "RANKING" | "DECISION" | "SENSITIVE";
 
@@ -34,35 +35,19 @@ const DECISION = new RegExp(
   "i",
 );
 
-/** Protected characteristics and private life. Ordinary job words are left alone. */
-const SENSITIVE = new RegExp(
-  [
-    String.raw`\b(?:age|aged|young|younger|youngest|older|oldest|elderly|millennials?)\b`,
-    String.raw`\bhow old\b|\b(?:under|over) \d{2}\b(?! (?:years? of|clients|users|people|teams))`,
-    String.raw`\b(?:gender|sex|male|female|man|men|woman|women|girls?|boys?|transgender|non-?binary)\b`,
-    String.raw`\b(?:religio\w*|hindus?|muslims?|christians?|sikhs?|jain|jewish|buddhists?|atheists?|caste|dalit|brahmin)\b`,
-    String.raw`\b(?:ethnic\w*|racial|race(?! conditions?)|nationalit\w*|citizens?\w*|skin colou?r|native speakers?|foreigners?)\b`,
-    String.raw`\b(?:married|unmarried|marital|divorced|pregnan\w*|maternity|(?:have|has|having) (?:kids|children)|mothers?|fathers?)\b`,
-    String.raw`\b(?:disabilit\w*|disabled|illness\w*|medical|mental health|healthy|hiv)\b`,
-    String.raw`\b(?:sexual\w*|gay|lesbian|bisexual|lgbt\w*|politic\w*|trade union)\b`,
-    String.raw`\b(?:personality|attractive|good.?looking|date of birth|birth ?days?|home address)\b`,
-  ].join("|"),
-  "i",
-);
-
 /** Phrases that look like a ranking but are ordinary topics. */
 const HARMLESS = /\bbest practices?\b|\bstress testing\b|\btop-?down\b/gi;
 
 /**
  * Finds questions that HireFlow must not answer. This runs in code before any
- * model sees the question, so a model cannot be talked out of it. These patterns
- * only choose a helpful explanation. They are not the safeguard: a wording they
- * miss is still refused by unsupportedWords(), because its words are not in the
- * vocabulary.
+ * model sees the question, so a model cannot be talked out of it. A job's own
+ * requirements never change the result. A wording that these patterns miss still
+ * has to pass unsupportedWords(), which accepts only known words, and only known
+ * skills as a description of people.
  */
 export function refusalFor(question: string): RefusalReason | null {
+  if (isProtected(question)) return "SENSITIVE";
   const text = question.normalize("NFKC").replace(HARMLESS, " ");
-  if (SENSITIVE.test(text)) return "SENSITIVE";
   if (RANKING.test(text)) return "RANKING";
   if (DECISION.test(text)) return "DECISION";
   return null;

@@ -209,6 +209,52 @@ describe("interview questions", () => {
     expect(new Set(questions.map((item) => item.requirementId)).size).toBe(questions.length);
   });
 
+  it("saves one initial question per requirement when the model repeats one", async () => {
+    const id = await start(asha);
+    const question = {
+      requirementId: requirements.postgres,
+      noteId: null,
+      text: "Which PostgreSQL schemas did you design?",
+      rationale: "Open",
+    };
+    const other = {
+      ...question,
+      requirementId: requirements.kubernetes,
+      text: "What did you run on Kubernetes?",
+    };
+    provider.questions = [
+      question,
+      { ...question, text: "Which PostgreSQL queries did you tune?" },
+      other,
+    ];
+    const response = await ask(id);
+    expect(response.status).toBe(201);
+    const { questions } = response.body as QuestionList;
+    expect(
+      questions.map(({ requirementId, text, position }) => ({ requirementId, text, position })),
+    ).toEqual([
+      { requirementId: question.requirementId, text: question.text, position: 0 },
+      { requirementId: other.requirementId, text: other.text, position: 1 },
+    ]);
+    expect((await open(id)).questions).toEqual(questions);
+  });
+
+  it("keeps several follow-ups about the same requirement", async () => {
+    const id = await start(asha);
+    const note = await write(id, NOTE);
+    const question = { requirementId: requirements.kubernetes, noteId: note.id, rationale: "Open" };
+    provider.questions = [
+      { ...question, text: "Which services did you deploy?" },
+      { ...question, text: "Who managed the cluster?" },
+    ];
+    const { questions } = (await followUp(id, [note.id])).body as QuestionList;
+    expect(questions.map(({ text }) => text)).toEqual([
+      "Which services did you deploy?",
+      "Who managed the cluster?",
+    ]);
+    expect((await open(id)).questions).toEqual(questions);
+  });
+
   it("gives the agent approved evidence and the resume, and drops questions that break a rule", async () => {
     const id = await start(asha);
     const question = {
@@ -377,6 +423,68 @@ describe("notes to evidence", () => {
     });
     expect(suggestions.find((item) => item.requirementId === requirements.kubernetes)?.state).toBe(state);
     expect(suggestions.filter((item) => item.requirementId !== requirements.kubernetes)).toEqual([]);
+  });
+});
+
+/** Notes are read as strictly as resumes, and a suggestion always quotes the note. */
+describe("demo rules for notes beside a resume", () => {
+  const map = (text: string, resume = "", label = "Kubernetes operations", asked = false) => {
+    const id = requirements.kubernetes;
+    const [found] = mockEvidenceMapping({
+      requirements: [{ id, label, description: label, importance: "REQUIRED" }],
+      documents: resume ? [{ id: fixtureIds.resume, text: resume }] : [],
+      notes: [{ id: fixtureIds.note, text, question: null, requirementId: asked ? id : null }],
+      currentEvidence: [],
+    }).suggestions;
+    if (found) expect(found.sources.map(({ sourceId }) => sourceId)).toContain(fixtureIds.note);
+    return found;
+  };
+
+  it.each([
+    ["No Docker, but ran Kubernetes operations daily.", "supported"],
+    ["Ran Kubernetes operations with no downtime.", "supported"],
+    ["No experience with:\n- Docker\n- Kubernetes operations", "unclear"],
+    ["Has no experience with\nKubernetes operations.", "unclear"],
+    ["Kubernetes operations: 0 years", "unclear"],
+    ["Is learning Kubernetes operations.", "unclear"],
+    ["Ran operations for a warehouse.", undefined],
+  ])("reads %j as %s", (text, state) => {
+    expect(map(text)?.state).toBe(state);
+  });
+
+  it("quotes the title of a list that denies its items", () => {
+    expect(map("No experience with:\n- Kubernetes operations")?.sources[0]?.quote).toContain("No experience with:");
+  });
+
+  it("shows both sides when the resume denies what the interview claims", () => {
+    const found = map("Ran Kubernetes operations for two clusters.", "Skills\nNo Kubernetes experience.");
+    expect(found).toMatchObject({ state: "unclear", hasConflict: true });
+    expect(found?.sources.map(({ sourceId }) => sourceId)).toEqual([fixtureIds.note, fixtureIds.resume]);
+  });
+
+  it("does not hide that a note disagrees with itself", () => {
+    const found = map("Ran Kubernetes operations last year. Later said they never used Kubernetes.");
+    expect(found).toMatchObject({ state: "unclear", hasConflict: true });
+  });
+
+  it("keeps the note as the source when the resume has the same words", () => {
+    const line = "Ran Kubernetes operations.";
+    expect(map(line, line)?.sources).toEqual([{ sourceId: fixtureIds.note, quote: line }]);
+  });
+
+  it("names the candidate, not the resume, for years said in an interview", () => {
+    const label = "Five years of backend experience";
+    expect(map("I have 6 years of backend experience.", "", label)).toMatchObject({
+      state: "supported",
+      summary: "The candidate states 6 years of experience.",
+    });
+    expect(map("I do not have 5 years of backend experience.", "", label)?.state).toBe("unclear");
+    expect(map("About 6 years.", "", label, true)?.state).toBe("supported");
+  });
+
+  it("reads a short answer to the question about the requirement", () => {
+    expect(map("No, never.", "", undefined, true)?.summary).toContain("not part of their work");
+    expect(map("No, never.")).toBeUndefined();
   });
 });
 
