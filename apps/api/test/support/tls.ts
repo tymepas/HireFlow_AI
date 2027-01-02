@@ -6,11 +6,14 @@ import { createSecureContext, TLSSocket } from "node:tls";
 // both a dependency and a private key in the repository.
 const der = (tag: number, ...parts: Buffer[]) => {
   const body = Buffer.concat(parts);
+  // DER allows only the shortest form of a length, and macOS checks that.
   const size =
-    body.length < 128
-      ? Buffer.from([body.length])
-      : Buffer.from([0x82, body.length >> 8, body.length & 0xff]);
-  return Buffer.concat([Buffer.from([tag]), size, body]);
+    body.length < 0x80
+      ? [body.length]
+      : body.length < 0x100
+        ? [0x81, body.length]
+        : [0x82, body.length >> 8, body.length & 0xff];
+  return Buffer.concat([Buffer.from([tag, ...size]), body]);
 };
 const sequence = (...parts: Buffer[]) => der(0x30, ...parts);
 const oid = (hex: string) => der(0x06, Buffer.from(hex, "hex"));
@@ -26,7 +29,7 @@ const time = (date: Date) =>
 const DAY = 86_400_000;
 let serial = 1;
 
-function certificate(subject: string, publicKey: KeyObject, issuer: string, key: KeyObject, extension: Buffer) {
+function certificate(subject: string, publicKey: KeyObject, issuer: string, key: KeyObject, extensions: Buffer[]) {
   const now = Date.now();
   serial += 1;
   const content = sequence(
@@ -37,24 +40,26 @@ function certificate(subject: string, publicKey: KeyObject, issuer: string, key:
     sequence(time(new Date(now - DAY)), time(new Date(now + DAY))),
     name(subject),
     publicKey.export({ type: "spki", format: "der" }),
-    der(0xa3, sequence(extension)),
+    der(0xa3, sequence(...extensions)),
   );
   const signature = der(0x03, Buffer.from([0]), sign("sha256", content, key));
   const body = sequence(content, ECDSA_SHA256, signature).toString("base64");
-  return `-----BEGIN CERTIFICATE-----\n${body.replace(/.{64}/g, "$&\n")}\n-----END CERTIFICATE-----\n`;
+  return `-----BEGIN CERTIFICATE-----\n${body.match(/.{1,64}/g)?.join("\n")}\n-----END CERTIFICATE-----\n`;
 }
 
 /** A throwaway certificate authority. */
 export function createAuthority(commonName: string) {
   const ca = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const isAuthority = sequence(oid("551d13"), TRUE, octets(sequence(TRUE)));
+  const signsCertificates = sequence(oid("551d0f"), TRUE, octets(der(0x03, Buffer.from([2, 0x04]))));
   return {
-    certificate: certificate(commonName, ca.publicKey, commonName, ca.privateKey, isAuthority),
+    certificate: certificate(commonName, ca.publicKey, commonName, ca.privateKey, [isAuthority, signsCertificates]),
     issue(host: string) {
       const server = generateKeyPairSync("ec", { namedCurve: "P-256" });
       const forHost = sequence(oid("551d11"), octets(sequence(der(0x82, Buffer.from(host)))));
+      const isServer = sequence(oid("551d25"), octets(sequence(oid("2b06010505070301"))));
       return {
-        cert: certificate(host, server.publicKey, commonName, ca.privateKey, forHost),
+        cert: certificate(host, server.publicKey, commonName, ca.privateKey, [forHost, isServer]),
         key: server.privateKey.export({ type: "pkcs8", format: "pem" }),
       };
     },

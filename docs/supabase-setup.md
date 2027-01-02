@@ -9,7 +9,7 @@ Everything here fits the free plan. Use synthetic data only.
 1. In the [dashboard](https://supabase.com/dashboard), choose **New project** and name it `hireflow-dev`.
 2. Generate a strong database password and save it in a password manager. Supabase does not show it again.
 3. Pick a region near you.
-4. If you are offered the **Data API**, turn it off. HireFlow does not use it. You can also do this later in the Data API settings. Row level security is on for every table as a second layer.
+4. If you are offered the **Data API**, turn it off. HireFlow does not use it. In an existing project, open **Integrations > Data API** and turn off **Enable Data API**. Row level security is on for every table as a second layer.
 
 ## 2. Configure sign-in
 
@@ -40,6 +40,7 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 
 | Variable | File | Where to find it |
 | --- | --- | --- |
+| `NODE_ENV` | `.env` | `development`. Already in `.env.example` |
 | `SUPABASE_URL` | `.env` | Project URL, such as `https://<ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | `.env` | **Settings > API Keys**: a secret key, starting with `sb_secret_` |
 | `DATABASE_URL` | `.env` | **Connect > Session pooler** (port 5432), with your database password |
@@ -50,7 +51,7 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 - Use the new key formats. Supabase is retiring the older `anon` and `service_role` keys, which start with `eyJ`, in early 2027.
 - If the database password contains characters such as `@`, `#` or `/`, percent-encode them in `DATABASE_URL`.
 - The publishable key is meant to be public. The secret key and `DATABASE_URL` give full access, so they stay in the root `.env`. The web build stops if a secret key is used in a `NEXT_PUBLIC_` variable.
-- Connections to a remote database are always encrypted. To also verify that the server is Supabase, paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. Production requires it, and so does a `DATABASE_URL` that asks for verification, such as `sslmode=verify-full`. Without it, nothing connects.
+- Connections to a remote database are always encrypted. To also verify that the server is Supabase, paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. It is optional only when `NODE_ENV` is `development` or `test`. If `NODE_ENV` is missing, the API, the scripts and the migration commands all refuse to connect without it.
 
 ## 5. Check the project before changing it
 
@@ -61,7 +62,7 @@ npm run supabase:check
 This only reads, and prints no secrets. Confirm that:
 
 - the project reference on the first line is your **development** project
-- every line says `PASS`
+- no line says `FAIL`. The Data API line says `INCONCLUSIVE` at best, so check in the dashboard that **Enable Data API** is off
 - it reports that the database is empty
 
 If it says the tables were not created by HireFlow, stop. You may be connected to the wrong project.
@@ -74,7 +75,7 @@ Only do this after step 5 passes and you have agreed that this is the right data
 npm run db:migrate:deploy -w @hireflow/api
 ```
 
-Migration commands refuse a remote database without `DATABASE_CA_CERT`, in case it is production. For a development project you can instead allow an unverified server, in this terminal only, with `$env:NODE_ENV = "development"`.
+This needs `NODE_ENV=development` in `.env`, or `DATABASE_CA_CERT`. Without either, the command refuses to connect, in case the database is production.
 
 ## 7. Give people access
 
@@ -88,7 +89,7 @@ Run it once for each person. The first run creates the workspace. To remove some
 
 ## 8. Try it
 
-1. Run `npm run supabase:check` again. Everything should pass.
+1. Run `npm run supabase:check` again. Nothing should fail.
 2. Run `npm run dev` and open <http://localhost:3000/sign-in>.
 3. Sign in. You should see your email address and workspace.
 4. To try the resume workflow, follow the steps in the [README](../README.md#try-the-resume-workflow).
@@ -143,7 +144,7 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 
 | Check | Result |
 | --- | --- |
-| `supabase:check` | All passed |
+| `supabase:check` | 9 of 9 passed. The Data API was confirmed off in the dashboard. See [below](#migration-history-and-the-data-api) |
 | `supabase:verify-review` | 28 of 28 passed |
 | `supabase:verify-resumes` | 33 of 33 passed |
 | `supabase:verify-queries` | 24 of 24 passed |
@@ -152,3 +153,9 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 No approved entry was unclear or conflicting at the time, and there was one workspace and one job. Those cases are covered by the automated tests only.
 
 Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events. The interview check then added one interview with its questions and note, one more approved suggestion and one report.
+
+### Migration history and the Data API
+
+On 2 January 2027, `protect_migration_history` was applied to the development project with Garvit's approval. The public API roles lost all access to Prisma's history table, and every record stayed the same.
+
+The Data API was on earlier that day. **Garvit then confirmed in the dashboard that it is off.** `supabase:check` still says `INCONCLUSIVE` about it, and always will, because no answer proves that the setting is off.

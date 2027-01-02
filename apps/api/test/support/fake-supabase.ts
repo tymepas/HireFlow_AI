@@ -27,6 +27,7 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
     keysAvailable: true,
     bucketPublic: false,
     storageAvailable: true,
+    dataApi: { status: 200, body: {} as object },
     /** Called when a file has been stored, before the answer is sent. */
     afterStore: undefined as (() => Promise<void>) | undefined,
   };
@@ -73,6 +74,9 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
     else next();
   });
 
+  app.get("/rest/v1/", (_req, res) => {
+    res.status(state.dataApi.status).json(state.dataApi.body);
+  });
   app.get("/auth/v1/.well-known/jwks.json", (_req, res) => {
     if (state.keysAvailable) res.json({ keys: [jwk] });
     else res.status(503).end();

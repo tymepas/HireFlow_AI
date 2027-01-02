@@ -4,12 +4,14 @@ import { loadEnv } from "../src/config/env.js";
 import { createPrismaClient } from "../src/repositories/prisma.js";
 import { createDocumentStorage, DOCUMENT_BUCKET } from "../src/services/document-storage.service.js";
 import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
+import { readDataApi } from "./data-api.js";
 
 /**
  * Checks a Supabase project without changing anything in it. Run it before and
  * after applying the migrations. It never prints keys or connection strings.
  */
 let failures = 0;
+let undecided = 0;
 const report = (ok: boolean, message: string, fix = "") => {
   if (!ok) failures += 1;
   console.log(`${ok ? "PASS" : "FAIL"}  ${message}${!ok && fix ? `\n      ${fix}` : ""}`);
@@ -56,6 +58,23 @@ report(
 );
 if (bucket) report(!bucket.isPublic, "The bucket is private", "Turn off public access now.");
 
+const dataApi = readDataApi(
+  await fetch(`${SUPABASE_URL}/rest/v1/`, { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY } })
+    .then(async (response) => ({
+      status: response.status,
+      body: await response.json().catch(() => null),
+    }))
+    .catch(() => null),
+);
+const dataApiSetting = "Dashboard: Integrations > Data API > Enable Data API";
+if (dataApi.isOn) {
+  report(false, `The Data API is on. ${dataApi.detail}`, `Turn it off. ${dataApiSetting}.`);
+} else {
+  undecided += 1;
+  console.log(`INCONCLUSIVE  Whether the Data API is off. ${dataApi.detail}, which does not prove it`);
+  console.log(`      Look at the setting itself. ${dataApiSetting}.`);
+}
+
 const prisma = createPrismaClient(DATABASE_URL, {
   maxConnections: 1,
   caCertificate: DATABASE_CA_CERT,
@@ -90,11 +109,20 @@ try {
       `${applied?.n ?? 0} of ${expected} migrations are applied`,
       "Apply the remaining migrations after approval.",
     );
-    const open = tables.filter(({ name, secured }) => !secured && name !== "_prisma_migrations");
+    const open = tables.filter(({ secured }) => !secured);
     report(
       open.length === 0,
-      "Row level security is on for every HireFlow table",
+      "Row level security is on for every table",
       `Missing on: ${open.map(({ name }) => name).join(", ")}`,
+    );
+    const exposed = await prisma.$queryRaw<{ name: string }[]>`
+      SELECT rolname::text AS name FROM pg_roles
+      WHERE rolname IN ('anon', 'authenticated') AND has_table_privilege(
+        oid, 'public._prisma_migrations', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')`;
+    report(
+      exposed.length === 0,
+      "The public API roles have no access to the migration history",
+      `Access is open to: ${exposed.map(({ name }) => name).join(", ")}`,
     );
     const members = await prisma.workspaceMember.count();
     console.log(`INFO  ${members} workspace member(s)`);
@@ -105,5 +133,9 @@ try {
   await prisma.$disconnect();
 }
 
-console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
+console.log(
+  failures > 0
+    ? `\n${failures} check(s) failed.`
+    : `\nNo check failed.${undecided > 0 ? ` ${undecided} could not be decided: see INCONCLUSIVE above.` : ""}`,
+);
 process.exitCode = failures === 0 ? 0 : 1;

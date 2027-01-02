@@ -4,7 +4,7 @@ Status on 2 January 2027. The deadline is 3 January, 11:59 PM IST.
 
 ## Merge sequence
 
-**Order: #1, #3, #4, #5, then #2.** #3, #4 and #5 each contain the one before. #2 comes last so that Abhijit resolves its five conflicts once, and so that a late #2 does not hold up a working product on `main`.
+**#1, #3, #4 and #5 are in `main`. #6 is next, and #2 comes last,** so that Abhijit resolves its conflicts once.
 
 The rules on `main`, for everyone and without exceptions: a pull request, one approval from the other developer, a passing `verify` check, resolved conversations and an up-to-date branch. Only merge commits are allowed.
 
@@ -12,24 +12,27 @@ The rules on `main`, for everyone and without exceptions: a pull request, one ap
 
 | Step | Who | What |
 | --- | --- | --- |
-| 1 | Abhijit | Review and approve [#1](https://github.com/tymepas/HireFlow_AI/pull/1). It is up to date already |
-| 2 | Garvit | `gh pr merge 1 --merge` |
-| 3 | Garvit | Update [#3](https://github.com/tymepas/HireFlow_AI/pull/3) with the commands below |
-| 4 | Abhijit, then Garvit | Approve #3. Merge it with `gh pr merge 3 --merge` |
-| 5 | Both | The same for [#4](https://github.com/tymepas/HireFlow_AI/pull/4), from `feature/garvit-candidate-queries` |
-| 6 | Both | The same for [#5](https://github.com/tymepas/HireFlow_AI/pull/5), from `feature/garvit-interview-studio` |
-| 7 | Garvit | Run the [acceptance test](acceptance-test.md) on `main`. It can be deployed from here on |
-| 8 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the [conflicts](#conflicts) and [connect the shell](#connecting-the-shell-to-sign-in-in-2). Run `npm run test:e2e` and `npm run test:e2e:auth`, because CI does not |
-| 9 | Garvit, then Abhijit | Approve #2, then merge it with a merge commit |
+| 1 | Abhijit, then Garvit | Approve [#6](https://github.com/tymepas/HireFlow_AI/pull/6), the release hardening. Merge it with `gh pr merge 6 --merge`. **It has a migration,** which is already applied to `hireflow-dev` |
+| 2 | Garvit | Run the [acceptance test](acceptance-test.md) on `main`. Abhijit can [deploy it](deployment.md) from here on |
+| 3 | Abhijit | [Update #2](#updating-2) |
+| 4 | Garvit, then Abhijit | Approve #2, then merge it with a merge commit |
 
-To update #3 after #1 is merged. Change the base first, because the push is what starts CI:
+- Never squash, rebase or force-push these branches. The later ones would conflict.
+- Keep every branch until both are merged.
+- If `main` moves while a pull request waits, update it and ask for the approval again.
+
+## Answers to the questions on #2
+
+1. **Merging #1 first works.**
+2. **Signed-out visitors go straight to `/sign-in`.** There is no public landing page. Signed-in users land on `/dashboard`.
+3. **Yes, use `RequireAuth` in the `(app)` layout.** It controls what is shown. The API checks the token and workspace on every request as well.
+
+## Updating #2
+
+Wait until #6 is merged. These steps were tried on 2 January in a separate clone, with #2 at `6d7ef7d` and #6 including `main`. The web typecheck, lint, unit tests, build, 33 signed-in browser tests and 3 smoke tests passed. The branch itself was not changed.
 
 ```powershell
-gh pr edit 3 --base main
-```
-
-```powershell
-git switch feature/garvit-resume-evidence
+git switch feature/abhijit-job-interview
 ```
 
 ```powershell
@@ -44,68 +47,32 @@ git fetch origin
 git merge origin/main
 ```
 
-```powershell
-git push
-```
+There are four conflicts:
 
-```powershell
-gh pr checks 3 --watch
-```
+| File | Resolution |
+| --- | --- |
+| `app/(app)/candidates/page.tsx`, `app/(app)/interviews/page.tsx`, `app/(app)/reports/page.tsx` | Keep the versions from `main`. They replace the placeholders |
+| `docs/auth.md` | Keep the paragraph about `<RequireWorkspace>` from `main`, and the rest of both sides |
 
-```powershell
-gh pr ready 3
-```
-
-There should be no conflicts, because `main` then holds only what the branch already contains. If there is one, stop and find out why.
-
-- Never squash, rebase or force-push these branches. The later ones would conflict.
-- Keep every branch until all five are merged. Deleting a parent early can close the pull request that targets it.
-- If `main` moves while a pull request waits, update it and ask for the approval again.
-
-**If there is time for only one review:** #5 contains all of #1, #3 and #4. Change its base to `main`, mark it ready, and get one approval for everything. The history stays the same, but it is one very large review. Close #3 and #4 afterwards with a note if GitHub leaves them open.
-
-## Answers to the questions on #2
-
-1. **Merging #1 first works.**
-2. **Signed-out visitors go straight to `/sign-in`.** There is no public landing page. Signed-in users land on `/dashboard`.
-3. **Yes, use `RequireAuth` in the `(app)` layout.** It controls what is shown. The API checks the token and workspace on every request as well.
-
-## Conflicts
-
-The first three were resolved in a temporary merge, and the browser tests passed inside the shell. The last row was added with #5 and has not been tried yet.
-
-| File | Between | Resolution |
-| --- | --- | --- |
-| `app/layout.tsx` | #1 and #2 | Keep the fonts and metadata from #2, and wrap `children` in `<AuthProvider>` |
-| `app/page.tsx` | #1 and #2 | Keep the deletion from #2. Redirect `/` to `/dashboard` |
-| `app/(app)/candidates/page.tsx` | #3 and #2 | Keep the version from #3. It replaces the placeholder |
-| `app/(app)/interviews/page.tsx`, `app/(app)/reports/page.tsx` | Interviews and #2 | Keep the interview branch's versions |
-
-## Connecting the shell to sign-in, in #2
+**One more change, which Git does not report:** the shell now checks the session and sets the page margins, so `RequireWorkspace` should no longer do either. Replace `features/auth/require-workspace.tsx` with:
 
 ```tsx
-"use client";
-
 import type { ReactNode } from "react";
-import { AppShell } from "@/components/shell/app-shell";
-import { RequireAuth } from "@/features/auth";
 
-export default function AppLayout({ children }: { children: ReactNode }) {
-  return (
-    <RequireAuth>
-      {({ workspace }) => <AppShell workspaceName={workspace.name}>{children}</AppShell>}
-    </RequireAuth>
-  );
-}
+/** The readable width for pages inside the application shell, which already checks the session. */
+export const RequireWorkspace = ({ children }: { children: ReactNode }) => (
+  <div className="w-full max-w-5xl space-y-6">{children}</div>
+);
 ```
 
-- Move the dashboard to `app/(app)/dashboard/page.tsx` and change its navigation link to `/dashboard`.
-- Set `AFTER_SIGN_IN` in `app/sign-in/page.tsx` to `/dashboard`.
-- The title template adds the site name, so shorten the sign-in title to `Sign in`.
-- Put `<SignOutButton />` in the sidebar.
-- Browser tests that need a signed-in user belong in `e2e-auth`.
+Then:
 
-When #3 and the shell are both in `main`, simplify `RequireWorkspace` as described in [lld.md](lld.md#putting-the-candidate-screens-in-the-application-shell).
+1. Run `npm ci` and `npm run prepare:packages`. Without the second, the Prisma client and the shared package are out of date.
+2. Add `NODE_ENV=development` to `.env`. Without it, nothing connects to `hireflow-dev` unless `DATABASE_CA_CERT` is set.
+3. Run `npm test`, `npm run typecheck`, `npm run lint` and `npm run build`, then `npm run test:e2e` and `npm run test:e2e:auth`. CI does not run the browser tests.
+4. Commit the merge and push it normally.
+
+Until the branch contains `20270102090000_protect_migration_history`, `prisma migrate` reports that the database has a migration it cannot find. **Do not accept a reset.**
 
 ## Jobs and the JD Analyzer
 
