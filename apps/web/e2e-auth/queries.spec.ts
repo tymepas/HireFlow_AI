@@ -20,6 +20,7 @@ async function ask(page: Page, question: string) {
 test("an answer shows where each statement comes from", async ({ page }) => {
   await openQuestions(page);
   await expect(page.getByText(/Demo mode: questions are matched by keywords/)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Examples" })).toBeVisible();
   await page.getByRole("button", { name: "Which resumes have not been processed?" }).click();
   await expect(page.getByText(/Every resume here has been read|has not been read/)).toBeVisible();
 

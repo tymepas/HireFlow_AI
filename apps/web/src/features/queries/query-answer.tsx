@@ -131,18 +131,21 @@ export function QueryAnswer({
 
 export function QuestionButtons({
   title,
+  level: Heading = "h3",
   questions,
   disabled,
   onAsk,
 }: {
   title: string;
+  /** Must follow the heading above it on the page. */
+  level?: "h2" | "h3";
   questions: string[];
   disabled?: boolean;
   onAsk: (question: string) => void;
 }) {
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-medium">{title}</h3>
+      <Heading className="text-sm font-medium">{title}</Heading>
       <ul className="flex flex-wrap gap-2">
         {questions.map((question) => (
           <li key={question}>

@@ -115,6 +115,7 @@ function QueryForm({ jobs, isMock }: { jobs: Job[]; isMock: boolean }) {
       {result.status === "idle" && (
         <QuestionButtons
           title="Examples"
+          level="h2"
           questions={EXAMPLES}
           onAsk={(question) => void ask(question)}
         />
