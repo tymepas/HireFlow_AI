@@ -20,7 +20,8 @@ const origins = z
 
 export const EnvSchema = z
   .object({
-    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    /** No default: an environment that was never named gets the strict database rules. */
+    NODE_ENV: optional(z.enum(["development", "test", "production"])),
     PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
     CORS_ORIGINS: origins,
     AI_MODE: z.enum(["mock", "live"]).default("mock"),
