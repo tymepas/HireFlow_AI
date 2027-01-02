@@ -21,6 +21,7 @@ export function connectToNamedProject(expected: string | undefined) {
   }
   return createPrismaClient(DATABASE_URL, {
     maxConnections: 1,
-    ...(DATABASE_CA_CERT ? { caCertificate: DATABASE_CA_CERT } : {}),
+    caCertificate: DATABASE_CA_CERT,
+    nodeEnv: NODE_ENV,
   });
 }

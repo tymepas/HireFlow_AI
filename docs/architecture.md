@@ -141,7 +141,7 @@ Resume Intelligence, Evidence Mapping and the question helper have prompts, and 
 ## Known limitations
 
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
-- The database connection is always encrypted. In production, `DATABASE_CA_CERT` is required and the server's identity is verified. The application refuses to start if `verify-full` is requested without a certificate.
+- Connections to a remote database are always encrypted, but in development the server's identity is checked only when `DATABASE_CA_CERT` is set. Production always checks it. The API, the scripts and the Prisma CLI share these rules, in `apps/api/src/config/database-connection.ts`.
 - **Distance to the database matters.** Each request makes several database calls in a row. The development project is in Sydney, about 230 ms per call from India, so mapping takes 3 to 5 seconds even in mock mode. Host the API in the same region as its database.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
 - Scanned PDFs without a text layer are rejected. Reading them needs OCR, which is not planned.
