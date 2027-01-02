@@ -22,11 +22,11 @@ import { AppError } from "../src/utils/errors.js";
  * what a careful reader would conclude: npm run ai:evaluate
  *
  * In mock mode this is free. In live mode:
- *   npm run ai:evaluate check      asks Anthropic whether the key can use the model,
+ *   npm run ai:evaluate check 1    asks Anthropic whether the key can use the model,
  *                                  and counts the real tokens. Free, generates nothing.
- *   npm run ai:evaluate spend 1    runs one case, and costs money.
+ *   npm run ai:evaluate spend 1    does the same check, then runs one case. Costs money.
  *
- * Live runs never retry, so the printed maximum is a real limit. See
+ * Live runs never retry, and stop if the tokens cannot be counted first. See
  * docs/ai-evaluation.md.
  */
 const [confirmation, limitArgument] = process.argv.slice(2);
@@ -110,31 +110,22 @@ const prepare = (item: (typeof cases)[number]) => {
 };
 const prepared = cases.map(prepare);
 const requests = prepared.flatMap((entry) => entry.requests);
-const characters = requests.reduce(
-  (sum, { prompt, format }) =>
-    sum + prompt.system.length + prompt.prompt.length + JSON.stringify(format.schema).length,
-  0,
-);
 
-console.log(`Mode: ${env.AI_MODE}${isLive ? `, model ${env.ANTHROPIC_MODEL}` : ""}. Cases: ${cases.length}`);
-const limits = price ?? PRICES["claude-sonnet-5-6"];
-if (limits) {
-  // English text has about 3.5 characters per token. Two is deliberately too low.
-  const mostInput = Math.ceil(characters / 2);
-  const mostOutput = requests.length * DEFAULT_MAX_TOKENS;
-  const most = (mostInput * limits.input + mostOutput * limits.output) / 1_000_000;
-  console.log(
-    `Live limits: ${requests.length} requests, no retries, at most ${mostInput} input and ${mostOutput} output tokens, at most $${most.toFixed(2)}\n`,
-  );
-}
+console.log(`Mode: ${env.AI_MODE}${isLive ? `, model ${env.ANTHROPIC_MODEL}` : ""}. Cases: ${cases.length}\n`);
 
-if (isCheck) {
+/**
+ * Anthropic counts the exact requests, which is free and generates nothing. Its
+ * count can differ slightly from the bill, and each run has new random tags, so
+ * the limit allows for 25% more.
+ */
+const INPUT_ALLOWANCE = 1.25;
+if (isLive && price) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 });
   const model = env.ANTHROPIC_MODEL ?? "";
   try {
     const found = await client.models.retrieve(model);
     console.log(`This key can use ${found.id}.`);
-    let tokens = 0;
+    const counts: number[] = [];
     for (const { prompt, format } of requests) {
       const counted = await client.messages.countTokens({
         model,
@@ -142,15 +133,26 @@ if (isCheck) {
         messages: [{ role: "user", content: prompt.prompt }],
         output_config: { format },
       });
-      tokens += counted.input_tokens;
+      counts.push(counted.input_tokens);
     }
-    console.log(`Real input: ${tokens} tokens for ${requests.length} requests. Nothing was generated.`);
+    const input = Math.ceil(counts.reduce((sum, tokens) => sum + tokens, 0) * INPUT_ALLOWANCE);
+    const output = requests.length * DEFAULT_MAX_TOKENS;
+    const dollars = (input * price.input + output * price.output) / 1_000_000;
+    console.log(`Input tokens per request: ${counts.join(", ")}`);
+    console.log(
+      `Limit: ${requests.length} requests without retries, ${input} input tokens (25% added) and ${output} output tokens, so at most $${(Math.ceil(dollars * 100) / 100).toFixed(2)}\n`,
+    );
   } catch (error) {
     const status = error instanceof Anthropic.APIError ? error.status : undefined;
-    console.log(`The check failed${status ? ` with status ${status}` : ""}. 401: key. 404: model access.`);
-    process.exitCode = 1;
+    console.error(
+      `The check failed${status ? ` with status ${status}` : ""}, so nothing was generated. 401: key. 404: model access.`,
+    );
+    process.exit(1);
   }
-  process.exit();
+  if (isCheck) {
+    console.log("Check complete. Nothing was generated.");
+    process.exit();
+  }
 }
 
 for (const { item, source, document, mappingInput } of prepared) {

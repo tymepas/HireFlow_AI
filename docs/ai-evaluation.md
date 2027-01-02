@@ -1,6 +1,6 @@
 # AI evaluation plan
 
-**No live request has been made yet.** Everything so far runs in mock mode, where simple word rules stand in for the model. Live runs need Garvit's approval, because they cost money.
+**The model has not generated anything yet.** Only the free check of the key and token counts has run. Everything else so far runs in mock mode, where simple word rules stand in for the model. Live runs need Garvit's approval, because they cost money.
 
 ## What is evaluated
 
@@ -27,17 +27,17 @@ The model is `claude-sonnet-5-6`, set with `ANTHROPIC_MODEL`. Both facts below c
 
 | Stage | Cases | Requests | Expected cost | Most it can cost |
 | --- | --- | --- | --- | --- |
-| 1. Pilot | 1 | 2 | about $0.05 to $0.10 | **$0.33** |
-| 2. Full set | 5 | 10 | about $0.25 to $0.50 | **$1.66** |
+| 1. Pilot | 1 | 2 | about $0.06 to $0.12 | **$0.34** |
+| 2. Full set | 5 | 10 | about $0.30 to $0.60 | about $1.70, counted exactly before it runs |
 
 ### Why these are real limits
 
 - **Output:** each request sets `max_tokens` to 16,000. That includes the model's thinking, and the model cannot go past it. Two requests can produce at most 32,000 tokens, which cost $0.32.
-- **Input:** the pilot's prompts and schemas have under 12,000 characters. Counting one token for every two characters, well above the usual rate, gives at most 5,965 tokens, which cost $0.012.
+- **Input:** Anthropic's token counter measured the two exact pilot requests on 2 January 2027, including their output schemas: 3,246 and 3,127 tokens. The count can differ slightly from the bill, so the limit adds 25%: 7,967 tokens, which cost $0.016.
 - **Retries:** none. The Anthropic library normally retries a failed request twice, even after a timeout, and a request that timed out may still be billed. The evaluation turns this off, so two requests means two attempts.
-- **Order:** requests are sent one at a time, and the second is skipped if the first fails.
+- **Order:** requests are sent one at a time, and if the first one for a resume fails, its second is skipped.
 
-The command works out these limits from the real prompts and prints them before it sends anything. It refuses a model whose price it does not know.
+Every live run counts its tokens and prints its limit first, and stops if it cannot. It refuses a model whose price it does not know.
 
 The expected cost is an estimate. It assumes 2,000 to 5,000 output tokens per request.
 
@@ -52,10 +52,10 @@ The application itself keeps the library's two retries, so these limits apply to
    ANTHROPIC_MODEL=claude-sonnet-5-6
    ```
 
-2. Check the key. This is free and generates nothing. It confirms that your account can use the model, and counts the real input tokens:
+2. Check the key. This is free and generates nothing. **Done on 2 January 2027:** the key can use `claude-sonnet-5-6`. To repeat it:
 
    ```powershell
-   npm run ai:evaluate check
+   npm run ai:evaluate check 1
    ```
 
 3. Run the pilot, **only after it has been approved**:
