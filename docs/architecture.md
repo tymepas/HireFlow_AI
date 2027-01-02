@@ -168,7 +168,7 @@ They cover common English wordings, not every one. A person still reviews each s
 | Forged or stolen identity | Signature, issuer, audience and expiry checks on every token. The reviewer never comes from the request | Working. A stolen token works until it expires |
 | Hiring recommendations | Strict schemas reject score, rank and decision fields | Working |
 | One workspace reading another's data | Membership check on every request, and composite foreign keys. Every query must filter by `workspaceId` | Working for the endpoints that exist |
-| Supabase's public REST API | Row level security is on for every table, with no policies | On for every HireFlow table in the development project |
+| Supabase's public REST API | It should be off. Row level security is on for every table, with no policies, and a migration closes Prisma's history table | All three are in place in the development project. Production is not set up yet |
 | Secrets in the browser or Git | Keys exist only in the API. The web build stops if a public variable holds a Supabase secret key. `.gitignore` covers environment files | Working |
 | Personal data in logs | Logs hold IDs, route patterns and status codes. Unexpected error messages are left out | Working |
 | Large or malformed requests | 256 KB JSON limit and contract validation | Working |
@@ -177,7 +177,7 @@ They cover common English wordings, not every one. A person still reviews each s
 ## Known limitations
 
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
-- Connections to a remote database are always encrypted, but in development the server's identity is checked only when `DATABASE_CA_CERT` is set. Production always checks it. The API, the scripts and the Prisma CLI share these rules, in `apps/api/src/config/database-connection.ts`.
+- Connections to a remote database are always encrypted. The server's identity is always checked too, unless `NODE_ENV` is `development` or `test` and `DATABASE_CA_CERT` is not set. A missing `NODE_ENV` counts as production. The API, the scripts and the Prisma CLI share these rules, in `apps/api/src/config/database-connection.ts`.
 - **Distance to the database matters.** Each request makes several database calls in a row. The development project is in Sydney, about 230 ms per call from India, so mapping takes 3 to 5 seconds even in mock mode. Host the API in the same region as its database.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
 - Scanned PDFs without a text layer are rejected. Reading them needs OCR, which is not planned.

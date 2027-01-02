@@ -4,11 +4,16 @@ import { loadEnv } from "../src/config/env.js";
 describe("loadEnv", () => {
   it("defaults to mock mode without any credentials", () => {
     expect(loadEnv({})).toMatchObject({
-      NODE_ENV: "development",
       PORT: 4000,
       AI_MODE: "mock",
       CORS_ORIGINS: ["http://localhost:3000"],
     });
+  });
+
+  it("does not guess the environment", () => {
+    expect(loadEnv({}).NODE_ENV).toBeUndefined();
+    expect(loadEnv({ NODE_ENV: "" }).NODE_ENV).toBeUndefined();
+    expect(() => loadEnv({ NODE_ENV: "staging" })).toThrow(/NODE_ENV/);
   });
 
   it("treats empty values as not set", () => {

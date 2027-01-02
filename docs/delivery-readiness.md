@@ -16,7 +16,7 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Turn notes into suggested evidence | Ready in mock mode | Garvit |
 | Evaluation report | Ready | Garvit |
 | Audit history screen | Ready | Garvit |
-| Application shell and design | Connected to sign-in on `feature/abhijit-job-management`, not yet on `main` | Abhijit |
+| Application shell and design | Open as #2. Connected to sign-in and up to date with `main` on `feature/abhijit-job-management`, not yet on `main` | Abhijit |
 | Recruiter dashboard | **Not built.** The page is a placeholder | Abhijit |
 
 ### If time runs out
@@ -28,15 +28,19 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 ### Integration
 
 - [x] Ownership of the missing parts confirmed
-- [x] #1, #3, #4 and #5 merged
-- [ ] Review findings on #1. H1 (paging) and H2 (database verification) are fixed and wait for re-review. The details of M1 to L5 are requested from Abhijit. **M1 must be resolved before production**
+- [x] #1, #3, #4 and #5 reviewed and merged
+- [x] Review findings H1 (paging) and H2 (database verification) on #1, confirmed fixed by Abhijit
+- [x] M1 (migration history) and N1 (missing `NODE_ENV`), fixed in #6, which is merged. **Both are needed before production**
 - [ ] The application shell (#2) and job management merged. See [team-handoff.md](team-handoff.md#merge-sequence)
 - [ ] The [acceptance test](acceptance-test.md) passed on `main`, from a clean `npm ci`
 
 ### Production environment
 
+Owned by Abhijit.
+
 - [ ] A separate Supabase project, set up with [deployment.md](deployment.md): sign-ups off, ES256 keys, Data API off, private `documents` bucket
-- [ ] Both migrations applied to it, **after approval**
+- [ ] All three migrations applied to it, **after approval**
+- [ ] `npm run supabase:check` shows no `FAIL` on it, and the dashboard shows that the Data API is off
 - [ ] `DATABASE_CA_CERT` set for the API, and wherever the migrations are run
 - [x] `AI_MODE` stays on `mock`, so no Anthropic key is needed. The last live run missed one of the [evaluation targets](ai-evaluation.md#what-counts-as-good-enough)
 
@@ -62,3 +66,18 @@ The exact settings are in [deployment.md](deployment.md). If it does not work in
 - [ ] A recording made early, as a backup
 - [ ] Mock mode stated on screen, if it is used
 - [ ] The official problem statement text added to [problem-statement.md](problem-statement.md), if the submission needs it
+
+## Known and deferred
+
+Found in Abhijit's review of #1. None of them blocks the release, and his review has the details.
+
+| | Finding | What it means today |
+| --- | --- | --- |
+| N3 | Deleted cursor proposal | If the last proposal on a page is deleted before the next page is requested, that page is empty |
+| M2 | Workspace switcher | The app always opens the first workspace by name |
+| M3 | Additional database audit protections | |
+| L1 | Content type of approval requests | |
+| L2 | Malformed addresses and NUL characters | |
+| L3 | Membership removed during a request | |
+| L4 | Query parameters are lost when sign-in redirects back | |
+| L5 | Safeguards for `access:grant` | It checks no expected project, so read the project it prints |

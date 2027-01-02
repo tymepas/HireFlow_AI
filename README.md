@@ -111,6 +111,7 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 
 - `AI_MODE=mock` is the default and costs nothing. `AI_MODE=live` needs `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
 - With `NODE_ENV=production`, the API refuses to start without `DATABASE_URL`, `DATABASE_CA_CERT`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+- Without `NODE_ENV`, nothing connects to a remote database unless `DATABASE_CA_CERT` is set. Use `NODE_ENV=development` for a development project.
 - Never share keys between developers or reuse a development key in production.
 - Anything named `NEXT_PUBLIC_` is visible to every visitor.
 

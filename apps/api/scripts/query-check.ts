@@ -4,9 +4,32 @@ import {
   endpoints,
   type CandidateFinding,
   type CandidateQueryResponse,
+  type SourcePassage,
 } from "@hireflow/shared";
 import { findPassage } from "../src/documents/locate.js";
 import type { PrismaClient } from "../src/generated/prisma/client.js";
+
+interface SourceText {
+  id: string;
+  candidateId: string | null;
+  text: string | null;
+}
+
+/**
+ * Whether a passage is really in the source it names, and that source belongs to the
+ * candidate. A passage found in any other document or note does not count.
+ */
+export function createSourceCheck(documents: SourceText[], notes: SourceText[]) {
+  const documentsById = new Map(documents.map((document) => [document.id, document]));
+  const notesById = new Map(notes.map((note) => [note.id, note]));
+  return (candidateId: string, source: SourcePassage): boolean => {
+    const origin =
+      source.sourceType === "resume"
+        ? documentsById.get(source.sourceDocumentId)
+        : notesById.get(source.interviewNoteId);
+    return origin?.candidateId === candidateId && findPassage(origin.text ?? "", source.passage) !== null;
+  };
+}
 
 /**
  * Asks the running API about the candidates that are already in a workspace, and
@@ -77,19 +100,35 @@ export async function runQueryCheck(options: {
     };
   };
 
+  const notes = await prisma.interviewNote.findMany({
+    where: { workspaceId, session: { ledger: { candidateId: { in: candidates.map(({ id }) => id) } } } },
+    include: { session: { include: { ledger: true } } },
+  });
+  const isInSource = createSourceCheck(
+    candidates.flatMap(({ documents }) =>
+      documents.map(({ id, candidateId, extractedText }) => ({ id, candidateId, text: extractedText })),
+    ),
+    notes.map(({ id, text, session }) => ({ id, candidateId: session.ledger.candidateId, text })),
+  );
+
   const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   /** Compares every statement in an answer with the records it should come from. */
   const isAccurate = (body: CandidateQueryResponse) =>
     body.matches.every(({ candidateId, displayName, findings }) => {
       const candidate = byId.get(candidateId);
-      const text = candidate?.documents.map((document) => document.extractedText ?? "").join("\n") ?? "";
-      const inResume = (finding: CandidateFinding) =>
-        finding.sources.every((source) => findPassage(text, source.passage) !== null);
+      const hasRealSources = ({ sources }: CandidateFinding) =>
+        sources.every((source) => isInSource(candidateId, source));
       return (
         candidate?.displayName === displayName &&
         findings.every((finding) => {
           if (finding.basis === "NOT_READ") return candidate.status !== "READY";
-          if (finding.basis === "RESUME") return finding.sources.length > 0 && inResume(finding);
+          if (finding.basis === "RESUME") {
+            return (
+              finding.sources.length > 0 &&
+              finding.sources.every(({ sourceType }) => sourceType === "resume") &&
+              hasRealSources(finding)
+            );
+          }
           const item = candidate.ledgers
             .flatMap((ledger) => ledger.items)
             .find(({ requirementId }) => requirementId === finding.requirement?.id);
@@ -97,7 +136,7 @@ export async function runQueryCheck(options: {
             item?.state === finding.state &&
             item.hasConflict === finding.hasConflict &&
             item.sourceReferenceIds.length === finding.sources.length &&
-            inResume(finding)
+            hasRealSources(finding)
           );
         })
       );

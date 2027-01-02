@@ -43,14 +43,8 @@ His reviews of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same d
 | L1 to L6 of #4 | Cutting of source passages, the origin of missing evidence, loading whole resumes that are not needed, errors in live mode, and more than one page in the job picker. Suggested questions that would be declined are no longer offered |
 | Mock rules are for English | See the table in [architecture.md](architecture.md#ai-design). Unusual wordings can still be read wrongly, so a person reviews every suggestion |
 
-## When #6 and #2 are updated
+## Merging the pull requests
 
-#3 and #4 are in `main`, and #5 contains both. In #5, `ai/mock/evidence-mapping.ts` was the only conflict. Notes are now read with the same rules as resumes (`readStatements` and `readStandings`), and `HEDGED` and `DENIED` are gone.
-
-Trial merges of #5 into both, on 2 January:
-
-| With | File | Resolution |
-| --- | --- | --- |
-| #6 | `apps/api/test/support/fake-supabase.ts` | Keep both new fields of `state`: `afterStore` and `dataApi` |
-| #2 | `app/(app)/candidates/page.tsx`, `interviews/page.tsx` and `reports/page.tsx` | Keep the pages from #3 and #5. They replace the placeholders |
-| #2 | `docs/auth.md` | Keep the paragraph about `<RequireWorkspace>` from `main` |
+- **#3, #4 and #5 are in `main`.** In #5, `ai/mock/evidence-mapping.ts` was the only conflict. Notes are read with the same rules as resumes (`readStatements` and `readStandings`).
+- **#6 contains all of `main`.** Its only conflict was in `apps/api/test/support/fake-supabase.ts`, where both new fields of `state` are kept: `afterStore` and `dataApi`.
+- **#2 comes last.** Its conflicts and steps are in [team-handoff.md](team-handoff.md#updating-2).

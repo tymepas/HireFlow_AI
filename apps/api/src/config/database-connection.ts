@@ -4,6 +4,7 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const TLS_PARAMETERS = [
   "ssl",
   "sslmode",
+  "sslnegotiation",
   "sslaccept",
   "sslcert",
   "sslidentity",
