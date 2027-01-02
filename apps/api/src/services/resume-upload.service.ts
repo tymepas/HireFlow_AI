@@ -62,8 +62,12 @@ async function acceptFile(
   try {
     extracted = await extractDocument(fileName, file.bytes);
   } catch (error) {
-    if (error instanceof DocumentRejectedError) return reject(error.reason);
-    throw error;
+    if (!(error instanceof DocumentRejectedError)) throw error;
+    if (error.reason === "BUSY" && error.cause instanceof Error) {
+      // The cause is written by isolated.ts and never holds text from the file.
+      logger.error({ requestId: context.requestId, why: error.cause.message }, "could not read a document");
+    }
+    return reject(error.reason);
   }
 
   const { workspaceId } = context;

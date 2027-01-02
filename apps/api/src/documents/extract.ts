@@ -1,17 +1,10 @@
 import type { ResumeRejection, SourceDocument } from "@hireflow/shared";
-import { unzipSync, zipSync, type Unzipped } from "fflate";
-import mammoth from "mammoth";
-import { extractText, getDocumentProxy } from "unpdf";
+import { READER_LIMITS, readIsolated, type IsolatedKind } from "./isolated.js";
 
 export type DocumentMimeType = SourceDocument["mimeType"];
 export const DOCX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-const MAX_PAGES = 30;
-/** Far more than any resume needs, and it bounds the cost of each AI request. */
-const MAX_TEXT_CHARACTERS = 60_000;
-/** Limit for a DOCX once decompressed, so a tiny file cannot expand without end. */
-const MAX_DOCX_BYTES = 20 * 1024 * 1024;
 /** Separates PDF pages in the stored text. See locate.ts. */
 export const PAGE_BREAK = "\f";
 
@@ -60,54 +53,14 @@ function detectType(fileName: string, bytes: Uint8Array): DocumentMimeType {
   return type;
 }
 
-async function readPdf(bytes: Uint8Array): Promise<string> {
-  let pages: string[];
-  try {
-    // pdf.js takes ownership of its buffer, so give it a copy.
-    const pdf = await getDocumentProxy(Uint8Array.from(bytes));
-    try {
-      if (pdf.numPages > MAX_PAGES) throw new DocumentRejectedError("TOO_LONG");
-      pages = (await extractText(pdf, { mergePages: false })).text;
-    } finally {
-      await pdf.loadingTask.destroy();
-    }
-  } catch (error) {
-    if (error instanceof DocumentRejectedError) throw error;
-    const encrypted = error instanceof Error && error.name === "PasswordException";
-    throw new DocumentRejectedError(encrypted ? "ENCRYPTED" : "CORRUPTED", { cause: error });
+async function readInIsolation(kind: IsolatedKind, bytes: Uint8Array): Promise<string> {
+  const result = await readIsolated(kind, bytes);
+  if (result.kind === "TEXT") {
+    if (kind === "PDF" && result.text.trim() === "") throw new DocumentRejectedError("NO_TEXT");
+    return result.text;
   }
-  // A page break inside a page would shift every later page number.
-  const text = pages.map((page) => page.replaceAll(PAGE_BREAK, " ")).join(PAGE_BREAK);
-  if (text.trim() === "") throw new DocumentRejectedError("NO_TEXT");
-  return text;
-}
-
-async function readDocx(bytes: Uint8Array): Promise<string> {
-  let parts: Unzipped;
-  let total = 0;
-  try {
-    parts = unzipSync(bytes, {
-      // Text only. Images, fonts and embedded files are never decompressed.
-      filter: ({ name, originalSize }) => {
-        if (!/\.(xml|rels)$/.test(name)) return false;
-        total += originalSize;
-        if (total > MAX_DOCX_BYTES) throw new DocumentRejectedError("TOO_LONG");
-        return true;
-      },
-    });
-  } catch (error) {
-    if (error instanceof DocumentRejectedError) throw error;
-    throw new DocumentRejectedError("CORRUPTED", { cause: error });
-  }
-  if (!parts["word/document.xml"]) throw new DocumentRejectedError("UNSUPPORTED_TYPE");
-
-  try {
-    const buffer = Buffer.from(zipSync(parts, { level: 0 }));
-    const { value } = await mammoth.extractRawText({ buffer });
-    return value;
-  } catch (error) {
-    throw new DocumentRejectedError("CORRUPTED", { cause: error });
-  }
+  const cause = new Error(result.detail);
+  throw new DocumentRejectedError(result.kind === "REFUSED" ? result.reason : "BUSY", { cause });
 }
 
 function readPlainText(bytes: Uint8Array): string {
@@ -147,13 +100,13 @@ export async function extractDocument(
   const mimeType = detectType(fileName, bytes);
   const raw =
     mimeType === "application/pdf"
-      ? await readPdf(bytes)
+      ? await readInIsolation("PDF", bytes)
       : mimeType === DOCX_MIME_TYPE
-        ? await readDocx(bytes)
+        ? await readInIsolation("DOCX", bytes)
         : readPlainText(bytes);
   const text = tidy(raw, mimeType === "application/pdf");
   if (text === "") throw new DocumentRejectedError("EMPTY");
-  if (text.length > MAX_TEXT_CHARACTERS) throw new DocumentRejectedError("TOO_LONG");
+  if (text.length > READER_LIMITS.maxTextCharacters) throw new DocumentRejectedError("TOO_LONG");
   return { mimeType, text };
 }
 

@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import { strToU8, zipSync } from "fflate";
 
 /** Builds small synthetic documents, so no binary fixtures are stored in Git. */
@@ -39,6 +40,23 @@ export function buildPdf(pages: string[][], { encrypted = false } = {}): Uint8Ar
     : "";
   file += `trailer\n<< /Size ${objects.length} /Root 1 0 R${security} >>\nstartxref\n${start}\n%%EOF\n`;
   return Uint8Array.from(Buffer.from(file, "latin1"));
+}
+
+/** One page with this compressed content, so that a small file can hold a lot of it. */
+export function buildCompressedPdf(content: string): Uint8Array {
+  const stream = deflateSync(content, { level: 9 });
+  const head = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+  ].map((body, index) => `${index + 1} 0 obj\n${body}\nendobj\n`);
+  // Without an xref table, the reader has to find the objects itself. That is allowed.
+  return Buffer.concat([
+    Buffer.from(`%PDF-1.4\n${head.join("")}5 0 obj\n<< /Length ${stream.length} /Filter /FlateDecode >>\nstream\n`),
+    stream,
+    Buffer.from("\nendstream\nendobj\ntrailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n"),
+  ]);
 }
 
 const xml = (text: string) =>

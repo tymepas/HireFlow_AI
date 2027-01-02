@@ -63,6 +63,8 @@ export const ResumeRejectionSchema = z.enum([
   "DUPLICATE",
   /** The file is fine, but it could not be saved. Try again. */
   "STORAGE_FAILED",
+  /** The file may be fine, but the server could not read it now. Try again. */
+  "BUSY",
 ]);
 export type ResumeRejection = z.infer<typeof ResumeRejectionSchema>;
 
