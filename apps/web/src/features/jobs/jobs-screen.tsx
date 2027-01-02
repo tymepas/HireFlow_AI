@@ -1,6 +1,7 @@
 "use client";
 
 import { endpoints, type Job } from "@hireflow/shared";
+import Link from "next/link";
 import { useCallback, useState } from "react";
 import { LoadError, LoadingNote } from "@/components/load-state";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { useAuth } from "@/features/auth";
 import { formatDate } from "@/lib/format";
 import { errorMessage, useApiData } from "@/lib/use-api-data";
 import { CreateJobButton } from "./create-job-button";
+import { jobPlace } from "./job-detail";
 import { JobStatus } from "./job-status";
 
 /** The workspace's jobs, newest first, one page at a time. */
@@ -72,11 +74,19 @@ export function JobsScreen() {
 }
 
 function JobRow({ job }: { job: Job }) {
-  const place = [job.department, job.location].filter(Boolean).join(", ");
+  const place = jobPlace(job);
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:grid sm:grid-cols-[minmax(0,1fr)_9rem_11rem] sm:px-5">
+    <li className="group relative flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:grid sm:grid-cols-[minmax(0,1fr)_9rem_11rem] sm:px-5">
       <div className="w-full min-w-0 [overflow-wrap:anywhere]">
-        <h3 className="text-sm font-semibold">{job.title}</h3>
+        <h3 className="text-sm font-semibold">
+          {/* The link covers the whole row. */}
+          <Link
+            href={`/jobs/${job.id}`}
+            className="underline-offset-4 outline-none group-hover:underline after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+          >
+            {job.title}
+          </Link>
+        </h3>
         {place && <p className="text-[13px] leading-[19px] text-muted-foreground">{place}</p>}
       </div>
       <JobStatus status={job.status} />
