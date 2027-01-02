@@ -103,7 +103,7 @@ The mock rules look at the sentence around a skill, not only its name. They pref
 | "Ran Kubernetes in production" | Skill | Supported or partial |
 | "Familiar with Kubernetes", "Assisted with Kubernetes" | Skill, with the quote | Unclear |
 | "Learning Kubernetes", "Interested in Kubernetes" | Not a skill | Unclear |
-| "No Kubernetes experience", "Kubernetes: none" | Not a skill | Unclear, and the summary says that it was denied |
+| "No Kubernetes experience", "Kubernetes: 0 years", "Kubernetes: N/A", or an item under "Skills I do not have:" | Not a skill | Unclear, and the summary says that it was denied |
 | One passage claims it and another denies it | Skill, with the quote | Unclear, with a conflict |
 | "Excel at teamwork", "Spring 2021", "go live" | Not a skill | None |
 

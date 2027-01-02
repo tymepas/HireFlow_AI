@@ -14,7 +14,7 @@ From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 
 | Finding | Why it matters | Where |
 | --- | --- | --- |
 | Claims are not checked against their quote | A real quote can be attached to an invented skill, title, employer or date | `services/resume-processing.service.ts`, `groundExtraction` |
-| A late failure can overwrite a newer success | A run can be taken over after five minutes. If the first run then fails, it marks a finished candidate as failed. Mock runs end in far less than a second | `claimResume` and `processCandidate`. Needs an ownership token |
+| **A2:** an old run can overwrite a newer result | A run can be taken over after five minutes, and the first one is never told. **If it fails late,** it marks a finished candidate as `FAILED`. **If it succeeds late,** its older profile silently replaces the newer one, and nothing looks wrong. Mock runs end in far less than a second | `claimResume`, and both the success and the failure path of `processCandidate`. Needs an ownership token, which needs a migration |
 | Similar suggestions are not recognised | Only the same quotes count as a repeat. A slightly different quote makes a duplicate, or brings back a rejected suggestion. Mock output is always the same for the same resume | `services/evidence-mapping.service.ts`, `claimKey` |
 | Hidden instructions are found by a few patterns | Other wordings pass, and the headline is not checked at all | `services/source-verification.service.ts`, `INSTRUCTION` |
 
