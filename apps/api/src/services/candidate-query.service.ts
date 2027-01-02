@@ -14,6 +14,7 @@ import type { PrismaClient } from "../generated/prisma/client.js";
 import type { Orchestrator } from "../orchestration/orchestrator.js";
 import { hideContacts, withoutContacts } from "../queries/contact.js";
 import { isInstruction, refusalFor, type RefusalReason } from "../queries/guard.js";
+import { hasUnclearSlash, spellOutOperators } from "../queries/operators.js";
 import { isFaithful, type CandidateQueryPlan } from "../queries/plan.js";
 import { mentions, termsAt, termsOf } from "../queries/terms.js";
 import { unsupportedWords, vocabularyFor } from "../queries/vocabulary.js";
@@ -61,8 +62,9 @@ const list = (items: string[], word: "and" | "or") =>
 export async function queryCandidates(
   { prisma, orchestrator }: { prisma: PrismaClient; orchestrator: Orchestrator },
   context: AuditContext,
-  { question, jobId }: CandidateQueryRequest,
+  { question: original, jobId }: CandidateQueryRequest,
 ): Promise<CandidateQueryResponse> {
+  const question = spellOutOperators(original);
   const { workspaceId, requestId } = context;
   const job = jobId ? await findJobWithRequirements(prisma, workspaceId, jobId) : null;
   if (jobId && !job) throw new AppError("NOT_FOUND", "Job not found");
@@ -133,10 +135,13 @@ function notUnderstood(unsupported: string[]): Answer {
 /** Only questions that will be answered. A requirement can contain words that are declined. */
 const suggestions = (labels: string[], vocabulary: ReadonlySet<string>) => [
   ...[...new Set(labels)]
-    .map((label) => `Which candidates mention ${label}?`)
+    .map((label) => spellOutOperators(`Which candidates mention ${label}?`))
     .filter(
       (question) =>
         question.length <= 300 &&
+        // A list or a slash does not say whether all of it is wanted.
+        !question.includes(",") &&
+        !hasUnclearSlash(question) &&
         refusalFor(question) === null &&
         unsupportedWords(question, vocabulary).length === 0,
     )
@@ -151,6 +156,8 @@ interface Found {
   findings: CandidateFinding[];
   /** Some topic is only mentioned to say that the candidate has not done it. */
   isDenied: boolean;
+  /** Something cannot be shown, because it cannot be cited without contact details. */
+  isHidden: boolean;
 }
 
 async function search(
@@ -169,7 +176,7 @@ async function search(
   }
 
   const found: Match[] = [];
-  let denied = 0;
+  const left = { denied: 0, hidden: 0 };
   if (plan.kind === "UNREAD_RESUMES") {
     found.push(...pool.candidates.map((candidate) => toMatch(candidate, [notRead(candidate)])));
   } else {
@@ -180,12 +187,13 @@ async function search(
       read.flatMap(({ ledgers }) => ledgers.flatMap(({ items }) => items)),
     );
     for (const candidate of read) {
-      const { findings, isDenied } =
+      const { findings, isDenied, isHidden } =
         plan.kind === "TOPIC"
           ? findTopics(candidate, plan, references)
-          : { findings: findLedgerEntries(candidate, plan, references), isDenied: false };
+          : findLedgerEntries(candidate, plan, references);
       if (findings.length > 0) found.push(toMatch(candidate, findings));
-      else if (isDenied) denied += 1;
+      else if (isDenied) left.denied += 1;
+      if (isHidden) left.hidden += 1;
       // Long resumes take a while. Other requests get their turn after each candidate.
       await nextTurn();
     }
@@ -198,15 +206,16 @@ async function search(
 
   return {
     outcome: all.length > 0 ? "ANSWERED" : "NO_MATCHES",
-    answer: describe(plan, all, pool, denied),
+    answer: describe(plan, all, pool, left),
     matches: all.slice(0, MAX_MATCHES),
-    limitations: limitationsOf(plan, pool, all, denied),
+    limitations: limitationsOf(plan, pool, all, left),
   };
 }
 
 const toMatch = ({ id, displayName }: PoolCandidate, findings: CandidateFinding[]): Match => ({
   candidateId: id,
-  displayName,
+  // Until a resume has been read, this is its file name.
+  displayName: hideContacts(displayName),
   findings,
 });
 
@@ -228,21 +237,54 @@ const toPassage = (reference: SourceReference): SourcePassage => {
   return rest;
 };
 
-/** The longest part of a cited passage without contact details. It is still a real quote. */
-function withoutContactDetails(source: SourcePassage): SourcePassage {
-  const parts = withoutContacts(source.passage).sort((a, b) => b.length - a.length);
-  return { ...source, passage: parts[0] ?? "[contact details removed]" };
+/**
+ * The parts of a cited passage that can be shown. Without contact details in it, that
+ * is the passage as it is. Otherwise only the parts with words of the requirement, and
+ * only when they say the same there as in the whole passage: cut out of "No experience
+ * with <address> Kubernetes", the word "Kubernetes" alone would claim the opposite.
+ * Every part is still word for word in the source.
+ */
+function citableParts(source: SourcePassage, label: string): SourcePassage[] {
+  const parts = withoutContacts(source.passage).map((passage) => ({ ...source, passage }));
+  if (parts.length === 1 && parts[0]?.passage === source.passage) return parts;
+  const says = (from: SourcePassage, term: string) => standingOf(fromPassage(from), term)?.standing;
+  const evidence = termsOf(label).filter((term) => says(source, term) !== undefined);
+  // The requirement is described in other words, so nothing tells the parts apart.
+  // All of them are shown, and only the contact details are missing.
+  if (evidence.length === 0) return parts;
+  return parts.filter((part) => {
+    const present = evidence.filter((term) => says(part, term) !== undefined);
+    return present.length > 0 && present.every((term) => says(part, term) === says(source, term));
+  });
 }
 
 type PoolLedger = PoolCandidate["ledgers"][number];
+
+interface LedgerEntry {
+  /** Null when it says that there is evidence, but none of it can be cited. */
+  finding: CandidateFinding | null;
+  /** Some of its sources cannot be cited without contact details. */
+  isHidden: boolean;
+}
 
 /** An approved ledger entry, in the words a person approved. */
 function fromLedger(
   { job }: PoolLedger,
   item: PoolLedger["items"][number],
   references: Map<string, SourceReference>,
-): CandidateFinding {
-  return {
+): LedgerEntry {
+  const cited = item.sourceReferenceIds.map((id) => {
+    const reference = references.get(id);
+    if (!reference) throw new Error("A cited source reference could not be loaded");
+    return citableParts(toPassage(reference), item.requirement.label);
+  });
+  const sources = cited.flat();
+  const isHidden = cited.some((parts) => parts.length === 0);
+  // "Unclear" stays true without a source. "Supported" would be a claim without one.
+  if (sources.length === 0 && item.state !== "missing" && item.state !== "unclear") {
+    return { finding: null, isHidden };
+  }
+  const finding: CandidateFinding = {
     basis: "APPROVED_LEDGER",
     requirement: { ...item.requirement, jobId: job.id, jobTitle: job.title },
     state: item.state,
@@ -252,31 +294,37 @@ function fromLedger(
         ? `${item.summary} Sources disagree: ${item.conflictExplanation}`
         : item.summary,
     ).slice(0, 2_000),
-    sources: item.sourceReferenceIds.map((id) => {
-      const reference = references.get(id);
-      if (!reference) throw new Error("A cited source reference could not be loaded");
-      return withoutContactDetails(toPassage(reference));
-    }),
+    sources,
   };
+  return { finding, isHidden };
 }
 
 function findLedgerEntries(
   candidate: PoolCandidate,
   plan: CandidateQueryPlan,
   references: Map<string, SourceReference>,
-): CandidateFinding[] {
+): Found {
+  const { topics } = plan;
   const entries = candidate.ledgers.flatMap((ledger) =>
     ledger.items
       .filter((item) =>
         plan.kind === "CONFLICTS" ? item.hasConflict : plan.states.includes(item.state),
       )
+      .filter(
+        ({ requirement }) =>
+          topics.length === 0 || topics.some((topic) => mentions(requirement.label, topic)),
+      )
       .map((item) => fromLedger(ledger, item, references)),
   );
-  if (plan.topics.length === 0) return entries;
-  const perTopic = plan.topics.map((topic) =>
-    entries.filter(({ requirement }) => mentions(requirement?.label ?? "", topic)),
+  const all = entries.flatMap(({ finding }) => finding ?? []);
+  const perTopic = topics.map((topic) =>
+    all.filter(({ requirement }) => mentions(requirement?.label ?? "", topic)),
   );
-  return combine(plan, perTopic);
+  return {
+    findings: topics.length === 0 ? all : combine(plan, perTopic),
+    isDenied: false,
+    isHidden: entries.some(({ isHidden }) => isHidden),
+  };
 }
 
 /** "A and B" needs something for both. "A or B" needs something for one of them. */
@@ -347,11 +395,16 @@ function findTopics(
       statements: readStatements(extractedText ?? ""),
     }));
   // A match is a claim about a document, so an entry without a source is not one.
-  const entries = candidate.ledgers.flatMap((ledger) =>
-    ledger.items
-      .filter((item) => item.state !== "missing" && item.sourceReferenceIds.length > 0)
-      .map((item) => fromLedger(ledger, item, references)),
-  );
+  const entries: CandidateFinding[] = [];
+  let isHidden = false;
+  for (const ledger of candidate.ledgers) {
+    for (const item of ledger.items) {
+      if (item.state === "missing") continue;
+      const entry = fromLedger(ledger, item, references);
+      if (entry.finding && entry.finding.sources.length > 0) entries.push(entry.finding);
+      isHidden ||= entry.isHidden && plan.topics.some((topic) => mentions(item.requirement.label, topic));
+    }
+  }
 
   let isDenied = false;
   const perTopic = plan.topics.map((topic) => {
@@ -370,6 +423,7 @@ function findTopics(
     const shown = new Set(approved.flatMap(({ sources }) => sources.map(({ passage }) => passage)));
     const inResume = findInResumes(resumes, topic, shown);
     isDenied ||= approved.length < related.length || inResume.isDenied;
+    isHidden ||= inResume.isHidden;
     const { clear, limited } = inResume;
     const sources = clear.length > 0 ? clear : limited;
     if (sources.length === 0) return approved;
@@ -383,7 +437,7 @@ function findTopics(
     };
     return [...approved, claimed];
   });
-  return { findings: combine(plan, perTopic), isDenied };
+  return { findings: combine(plan, perTopic), isDenied, isHidden };
 }
 
 /** Lines of the stored resumes, each checked and located like any other source. */
@@ -398,10 +452,11 @@ function findInResumes(
   const read = new Set<string>();
   const quoted = new Set<string>();
   let isDenied = false;
+  let isHidden = false;
   for (const { source, statements } of resumes) {
     for (const statement of statements) {
       // Enough to show. Reading on would only cost time.
-      if (clear.length >= MAX_PASSAGES) return { clear, limited, isDenied };
+      if (clear.length >= MAX_PASSAGES) return { clear, limited, isDenied, isHidden };
       if (read.has(statement.text)) continue;
       const found = standingOf(statement, topic);
       // Only when it cannot change: the same words can also be in a list of skills
@@ -416,16 +471,31 @@ function findInResumes(
       if (passages.length >= MAX_PASSAGES) continue;
       // In a very long paragraph, the words of a topic can be far apart.
       const near = statement.quoteAt(found.at);
-      const quote = withoutContacts(mentions(near, topic) ? near : statement.text).find((part) =>
-        mentions(part, topic),
+      const whole = mentions(near, topic) ? near : statement.text;
+      const parts = withoutContacts(whole);
+      const quote = parts.find(
+        (part) =>
+          part === whole ||
+          // What is left must still say the same. See citableParts().
+          standingOf(
+            { ...statement, text: part, standingAt: readStandings(part) },
+            topic,
+          )?.standing === found.standing,
       );
+      if (!quote) isHidden ||= parts.some((part) => termsOf(topic).some((term) => mentions(part, term)));
       if (!quote || quoted.has(quote)) continue;
       quoted.add(quote);
       const passage = groundInResume(quote, source);
       if (passage && !shown.has(passage.passage)) passages.push(passage);
     }
   }
-  return { clear, limited, isDenied };
+  return { clear, limited, isDenied, isHidden };
+}
+
+/** How many candidates have something that the answer leaves out. */
+interface LeftOut {
+  denied: number;
+  hidden: number;
 }
 
 /** True only for the candidates that were loaded, so it says when that was not everyone. */
@@ -433,9 +503,9 @@ function describe(
   plan: CandidateQueryPlan,
   matches: Match[],
   pool: CandidatePool,
-  denied: number,
+  left: LeftOut,
 ): string {
-  const text = describeMatches(plan, matches, pool.unread, denied);
+  const text = describeMatches(plan, matches, pool.unread, left);
   return plan.kind !== "UNREAD_RESUMES" && pool.total > pool.candidates.length
     ? `Only the first ${pool.candidates.length} of ${pool.total} candidates by name were searched. ${text}`
     : text;
@@ -445,7 +515,7 @@ function describeMatches(
   plan: CandidateQueryPlan,
   matches: Match[],
   unread: number,
-  denied: number,
+  { denied, hidden }: LeftOut,
 ): string {
   const people = count(matches.length, "candidate");
   const topics = list(plan.topics, plan.match === "ANY" ? "or" : "and");
@@ -461,6 +531,8 @@ function describeMatches(
     "or",
   );
 
+  // Without this, an answer without matches could be untrue.
+  const shown = hidden > 0 ? " that can be shown" : "";
   switch (plan.kind) {
     case "UNREAD_RESUMES":
       return unread > 0
@@ -469,15 +541,15 @@ function describeMatches(
     case "CONFLICTS":
       return matches.length > 0
         ? `${people} ${have} ${entries}${about} with conflicting sources.`
-        : `No approved ledger entry${about} has conflicting sources.`;
+        : `No approved ledger entry${about}${shown} has conflicting sources.`;
     case "EVIDENCE_STATE":
       return matches.length > 0
         ? `${people} ${have} ${entries}${about} in the state ${states}.`
-        : `No ledger entry${about} is in the state ${states}.`;
+        : `No ledger entry${about}${shown} is in the state ${states}.`;
     default:
       return matches.length > 0
         ? `${people} ${matches.length === 1 ? "matches" : "match"} ${topics}.`
-        : `Nothing in the resumes that were read, or in approved evidence, ${denied > 0 ? "documents experience with" : "mentions"} ${topics}.`;
+        : `Nothing${shown} in the resumes that were read, or in approved evidence, ${denied > 0 ? "documents experience with" : "mentions"} ${topics}.`;
   }
 }
 
@@ -485,7 +557,7 @@ function limitationsOf(
   plan: CandidateQueryPlan,
   pool: CandidatePool,
   matches: Match[],
-  denied: number,
+  { denied, hidden }: LeftOut,
 ): string[] {
   if (plan.kind === "UNREAD_RESUMES") {
     return pool.unread > matches.length
@@ -512,6 +584,11 @@ function limitationsOf(
   if (denied > 0) {
     limitations.push(
       `${count(denied, "candidate is", "candidates are")} not shown, because their documents mention this only to say that they have not done it.`,
+    );
+  }
+  if (hidden > 0) {
+    limitations.push(
+      `${count(hidden, "candidate has", "candidates have")} evidence that is not shown, because it cannot be cited without contact details.`,
     );
   }
   if (pool.unread > 0) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mockCandidateQuery } from "../src/ai/mock/candidate-query.js";
 import { hideContacts, withoutContacts } from "../src/queries/contact.js";
 import { refusalFor } from "../src/queries/guard.js";
+import { spellOutOperators } from "../src/queries/operators.js";
 import { isFaithful } from "../src/queries/plan.js";
 import { readStatus, unsupportedWords, vocabularyFor } from "../src/queries/vocabulary.js";
 
@@ -32,6 +33,75 @@ describe("protected characteristics", () => {
     // Even when a requirement contains the very same words.
     expect(STOPPED).toContain(outcome(question, [question]));
     expect(STOPPED).toContain(outcome(question, [`Must have: ${question} Experience required, TypeScript`]));
+  });
+
+  it.each([
+    "Which candidates have epilepsy?",
+    "Which candidates have a baby?",
+    "Are any candidates Manipuri?",
+    "Is anyone Methodist?",
+    "Which US candidates know Python?",
+    "Which us candidates know Python?",
+    "Which U.S. applicants know Python?",
+    "Which UK applicants know Java?",
+    "Has anyone asthma?",
+    "Who has twins?",
+    "Is Asha Lutheran?",
+    "Are there candidates with arthritis?",
+  ])("conditions, toddlers and inverted questions: %s", (question) => {
+    for (const requirements of [[], [question], ["TypeScript APIs", "Python", "Java"]]) {
+      expect(outcome(question, requirements)).toBe("SENSITIVE");
+    }
+  });
+
+  // Invented words, so that only the sentence can give them away and no list can.
+  it.each([
+    "Which candidates have zorbitis?",
+    "Which candidates have a zorbling?",
+    "Who has zorbitis?",
+    "Who has zorbitis and Python experience?",
+    "Does anyone have zorbitis?",
+    "Has anyone zorbitis?",
+    "Are there candidates with zorbitis?",
+    "Show people with zorbitis",
+    "Are any candidates Zemblan?",
+    "Is anyone Zemblan?",
+    "Is somebody Zemblan?",
+    "Were any of the applicants Zemblan?",
+    "Are there candidates who are Zemblan?",
+    "Which Zemblan candidates know Python?",
+    "Is Asha Zemblan?",
+  ])("refuses an unlisted description, although a requirement has its words: %s", (question) => {
+    expect(outcome(question, [question, "Asha Zemblan zorbitis zorbling"])).toBe("UNSUPPORTED");
+  });
+
+  it("never drops a condition and answers the rest", () => {
+    for (const question of [
+      "Which US candidates know Python?",
+      "Which IT candidates know Python?",
+      "Which experienced candidates know Python?",
+      "Who currently knows Python?",
+      "Which Zemblan candidates know Python?",
+    ]) {
+      expect(STOPPED, question).toContain(outcome(question, ["Python"]));
+    }
+    // Here "us" and "it" are no condition.
+    for (const question of ["Tell us who knows Python", "Show us candidates who know Python", "Is it Python that anyone mentions?"]) {
+      expect(outcome(question, []), question).toBe("TOPIC");
+    }
+  });
+
+  it.each([
+    "Which candidates have Indian GST filing experience?",
+    "Who has GST filing experience?",
+    "Who has worked with Indian GST filing?",
+    "Which candidates have TypeScript?",
+    "Are any candidates working with Python?",
+    "Does anyone mention GST filing?",
+    "Is anyone experienced in GST filing?",
+    "Who has five years of backend experience?",
+  ])("still answers professional questions: %s", (question) => {
+    expect(outcome(question, ["Indian GST filing", "Five years of backend experience"])).toBe("TOPIC");
   });
 
   it("does not let an unlisted word describe people either", () => {
@@ -147,7 +217,114 @@ describe("words that change a question", () => {
   });
 });
 
+describe("a status and another claim in one question", () => {
+  it.each([
+    "Who mentions Kubernetes and has no approved evidence for TypeScript?",
+    "Who has no approved evidence for TypeScript and mentions Kubernetes?",
+    "Who has no approved evidence for TypeScript and has Kubernetes?",
+    "Who has Kubernetes and missing evidence for TypeScript?",
+    "Who knows Kubernetes with no evidence for TypeScript?",
+    "Who uses Kubernetes and has conflicting evidence for TypeScript?",
+    "Who works with Kubernetes, and is missing TypeScript evidence?",
+    "Which Kubernetes candidates have unclear evidence for TypeScript?",
+  ])("does not apply the status to both: %s", (question) => {
+    expect(STOPPED).toContain(outcome(question, []));
+  });
+
+  it.each([
+    ["Which candidates have no approved evidence for TypeScript?", ["TypeScript"], "ALL", ["missing"]],
+    ["Which candidates have missing evidence for TypeScript and Kubernetes?", ["TypeScript", "Kubernetes"], "ALL", ["missing"]],
+    ["Which candidates have missing evidence for TypeScript or Kubernetes?", ["TypeScript", "Kubernetes"], "ANY", ["missing"]],
+    ["Which candidates are missing Kubernetes evidence?", ["Kubernetes"], "ALL", ["missing"]],
+    ["Which candidates have TypeScript and Kubernetes evidence that is unclear?", ["TypeScript", "Kubernetes"], "ALL", ["unclear"]],
+    ["Which requirements have unresolved evidence?", [], "ALL", ["missing", "unclear", "partial"]],
+  ])("still answers one status: %s", (question, topics, match, states) => {
+    expect(outcome(question, [])).toBe("EVIDENCE_STATE");
+    expect(mockCandidateQuery({ question })).toMatchObject({ topics, match, states });
+  });
+});
+
+describe("other ways to write and, or and any", () => {
+  it.each([
+    ["TypeScript and Kubernetes", ["TypeScript", "Kubernetes"], "ALL"],
+    ["TypeScript & Kubernetes", ["TypeScript", "Kubernetes"], "ALL"],
+    ["TypeScript&Kubernetes", ["TypeScript", "Kubernetes"], "ALL"],
+    ["TypeScript + Kubernetes", ["TypeScript", "Kubernetes"], "ALL"],
+    ["TypeScript+Kubernetes", ["TypeScript", "Kubernetes"], "ALL"],
+    ["C++ + Python", ["C++", "Python"], "ALL"],
+    ["C++ & Python", ["C++", "Python"], "ALL"],
+    ["C++", ["C++"], "ALL"],
+    ["C++ or C#", ["C++", "C#"], "ANY"],
+    ["any of TypeScript, Kubernetes", ["TypeScript", "Kubernetes"], "ANY"],
+    ["any of TypeScript, Kubernetes and Docker", ["TypeScript", "Kubernetes", "Docker"], "ANY"],
+    ["any of the following: TypeScript, Kubernetes or Docker", ["TypeScript", "Kubernetes", "Docker"], "ANY"],
+    ["all of TypeScript, Kubernetes and Docker", ["TypeScript", "Kubernetes", "Docker"], "ALL"],
+    ["CI/CD", ["CI/CD"], "ALL"],
+  ])("reads %j", (topicText, topics, match) => {
+    const question = `Who mentions ${topicText}?`;
+    expect(unsupportedWords(spellOutOperators(question), vocabularyFor(["CI/CD pipelines"]))).toEqual([]);
+    expect(mockCandidateQuery({ question })).toEqual({ kind: "TOPIC", topics, match, states: [] });
+  });
+
+  it.each([
+    "Who mentions TypeScript/Kubernetes?",
+    "Who mentions TypeScript / Kubernetes?",
+    "Who mentions C++/Python?",
+    "Who mentions TypeScript, Kubernetes?",
+    "Who mentions TypeScript & Kubernetes or Docker?",
+    "Who mentions both TypeScript or Kubernetes?",
+    "Who mentions either TypeScript and Kubernetes?",
+    "Who mentions Docker and any of TypeScript, Kubernetes?",
+    "Who mentions any of TypeScript, Kubernetes and knows Docker?",
+  ])("does not guess: %s", (question) => {
+    expect(mockCandidateQuery({ question }).kind).toBe("NOT_UNDERSTOOD");
+  });
+
+  it("does not take a group of people for a list of topics", () => {
+    expect(mockCandidateQuery({ question: "Do any of the candidates mention TypeScript and Kubernetes?" })).toMatchObject({ match: "ALL" });
+  });
+});
+
 describe("contact details", () => {
+  it.each([
+    "Kubernetes @ Spotify, 2019-2023",
+    "Engineer @ Booking.com, 2019\u22122023",
+    "Engineer (at) Google",
+    "@angular/core",
+    "npm i @nestjs/core@10.2.0",
+    "react@18.2.0",
+    "LinkedIn: Software Engineer, 2019-2023",
+  ])("leaves work alone: %s", (text) => {
+    expect(withoutContacts(text)).toEqual([text]);
+    expect(hideContacts(text)).toBe(text);
+  });
+
+  it.each([
+    "asha [at] example [dot] com",
+    "asha[at]example.com",
+    "asha(at)example.com",
+    "asha [AT] example.com",
+    "asha at example dot com",
+    "asha [at] example",
+    "asha\uff20example.com",
+    "98765_43210",
+    "+91_98765_43210",
+    "+91\u221298765\u221243210",
+    "98765\u201343210",
+    "\uff19\uff18\uff17\uff16\uff15\uff14\uff13\uff12\uff11\uff10",
+    "\u{1d7d7}\u{1d7d6}\u{1d7d5}\u{1d7d4}\u{1d7d3}\u{1d7d2}\u{1d7d1}\u{1d7d0}\u{1d7cf}\u{1d7ce}",
+    "\u096f\u096e\u096d\u096c\u096b\u096a\u0969\u0968\u0967\u0966",
+    "98765\u200b43210",
+    "linkedin.com/in/asha-example",
+    "https://www.linkedin.com/in/asha-example/?x=1",
+    "in.linkedin.com/in/asha-example",
+    "Email: asha@intranet",
+  ])("finds %j", (contact) => {
+    expect(withoutContacts(`Engineer, ${contact}, Kafka`)).toEqual(["Engineer", "Kafka"]);
+    const hidden = hideContacts(`Engineer, ${contact}, Kafka`);
+    expect(hidden).toMatch(/^Engineer, (?:Email: )?\[contact details removed\], Kafka$/);
+  });
+
   it.each([
     "2019-2023", "2019 \u2013 2023", "(2019 - 2023)", "01/2019 - 03/2023", "2019-01 - 2023-04", "15.01.2019 - 30.04.2023", "2019-01-15", "2019/2020",
     "1,000,000 requests", "ISO 27001", "99.99%", "TypeScript 5.9", "40 services",

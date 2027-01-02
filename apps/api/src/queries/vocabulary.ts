@@ -16,14 +16,16 @@ const KNOWN_WORK =
 /** Words that carry a question rather than its topic. */
 const SCAFFOLDING = new Set(
   `a about all also an and any anyone applicant applicants are as at been both by can candidate candidates could
-  currently did do document documented documenting documents does either entries entry ever evidence experience experienced
-  find for from give had has have having hello help hi how in into is it item items job jobs know knowledge
+  did do document documented documenting documents does either entries entry ever evidence experience experienced
+  find following for from give had has have having hello help hi how in into is it item items job jobs know knowledge
   knows ledger ledgers list look many me mention mentioned mentioning mentions my of on or our out people person please pool
   profile profiles requirement requirements resume resumes role say says search show skill skills some tell
   that the their them there these they this to us use used uses using want was we were what when where
   which who whom whose will with work worked working would you your`.split(/\s+/),
 );
-export const isScaffolding = (word: string) => SCAFFOLDING.has(word.toLowerCase());
+/** "IT" and "US" in capitals are not "it" and "us". Dropping them would widen the search. */
+export const isScaffolding = (word: string) =>
+  word !== "IT" && word !== "US" && SCAFFOLDING.has(word.toLowerCase());
 
 /** Status questions. Checked as whole phrases, so a stray "not" is never ignored. */
 const UNREAD =
@@ -54,6 +56,9 @@ export interface QuestionStatus {
   isUnclear: boolean;
   /** The question without its status phrases. */
   rest: string;
+  /** The parts before and after them. Both are "" when there is no status. */
+  before: string;
+  after: string;
 }
 
 /** Reads each part of a question at most once, so that no phrase counts twice. */
@@ -81,6 +86,8 @@ export function readStatus(question: string, replacement = " "): QuestionStatus 
     states: [...new Set(states)],
     isUnclear: !isAlternative || [isUnread, isConflict, states.length > 0].filter(Boolean).length > 1,
     rest,
+    before: question.slice(0, found[0]?.start ?? 0),
+    after: question.slice(found.at(-1)?.end ?? question.length),
   };
 }
 
@@ -114,29 +121,62 @@ export const vocabularyFor = (requirementTexts: string[]): ReadonlySet<string> =
 };
 
 const PERSON =
-  /^(?:who|whom|whose|candidates?|applicants?|people|persons?|profiles?|resumes?|anyone|everyone|them|they|these|those)$/i;
-const LINK = /^(?:is|are|was|were|be|been|from|of|in|near|at|a|an|the|and|or|as|all|any|both|either|that|which|who)$/i;
-const POINTS_AT_PERSON = /^(?:is|are|was|were|be|been|from|of|in|near|at)$/i;
+  /^(?:who|whom|whose|candidates?|applicants?|people|persons?|profiles?|resumes?|anyone|anybody|everyone|someone|somebody|them|they|these|those)$/i;
+const IS = /^(?:is|are|was|were|be|been)$/i;
+const HAS = /^(?:has|have|had|having|with)$/i;
+const PLACE = /^(?:from|of|in|near|at)$/i;
+const LINK = /^(?:a|an|the|and|or|as|all|any|both|either|some|that|which|who)$/i;
+/** After "have", these show that it is about work: "have GST filing experience". */
+const WORK = /^(?:experienced?|skills?|knowledge|evidence|documented|used?|using|work(?:ed|ing)?)$/i;
+/** Ordinary question words that become a condition right before a person. */
+const CONDITION = /^(?:it|us|experienced)$/i;
 
 /**
- * Words used to say what a person is: "who is X", "X candidates", "people from X".
- * "Who mentions X" and "who works with X" are about work instead.
+ * Words used to say what a person is or has: "who is X", "is anyone X", "X people",
+ * "people from X", "who has X". "Who mentions X", "who works with X" and "who has X
+ * experience" are about work instead.
  */
 function wordsAboutPeople(question: string): Set<string> {
   // A status such as "missing" is about evidence, so it ends the description.
   const words = wordsOf(readStatus(question, " mention ").rest);
   const about = new Set<string>();
+
+  /** Reads on from a person, or from a verb at the start: "Is Asha X?" */
+  const readOn = (from: number, start: "IS" | "HAS" | null) => {
+    let verb = start;
+    let group: string[] = [];
+    const close = () => {
+      for (const word of group) about.add(word);
+      group = [];
+    };
+    for (const word of words.slice(from)) {
+      if (IS.test(word)) verb = "IS";
+      else if (HAS.test(word)) verb = "HAS";
+      else if (PLACE.test(word)) verb ??= "IS";
+      else if (/^(?:and|or)$/i.test(word)) close();
+      else if (LINK.test(word)) continue;
+      else if (verb && !isScaffolding(word)) group.push(word);
+      else {
+        if (verb === "HAS" && WORK.test(word)) group = [];
+        break;
+      }
+    }
+    close();
+  };
+
   words.forEach((word, index) => {
     if (!PERSON.test(word)) return;
+    const previous = words[index - 1] ?? "";
+    const isObject = /^(?:tell|show|give|help|let)$/i.test(words[index - 2] ?? "");
+    if (CONDITION.test(previous) && !isObject) about.add(previous);
     for (let i = index - 1; i >= 0 && !isScaffolding(words[i] ?? ""); i -= 1) about.add(words[i] ?? "");
-    let describes = false;
-    for (const next of words.slice(index + 1)) {
-      if (POINTS_AT_PERSON.test(next)) describes = true;
-      else if (LINK.test(next)) continue;
-      else if (describes && !isScaffolding(next)) about.add(next);
-      else break;
-    }
+    // "Are any candidates X?" has its verb first.
+    let first = index - 1;
+    while (/^(?:of|our|my)$/i.test(words[first] ?? "") || LINK.test(words[first] ?? "")) first -= 1;
+    const verb = words[first] ?? "";
+    readOn(index + 1, IS.test(verb) ? "IS" : /^(?:has|have|had)$/i.test(verb) ? "HAS" : null);
   });
+  if (IS.test(words[0] ?? "") && !words.some((word) => PERSON.test(word))) readOn(1, "IS");
   return about;
 }
 
@@ -148,8 +188,10 @@ function wordsAboutPeople(question: string): Set<string> {
  * so "Delhi office support" does not allow "Who is from Delhi?".
  */
 export function unsupportedWords(question: string, vocabulary: ReadonlySet<string>): string[] {
-  const words = wordsOf(readStatus(question).rest).filter((word) => !isScaffolding(word));
   const aboutPeople = wordsAboutPeople(question);
+  const words = wordsOf(readStatus(question).rest).filter(
+    (word) => !isScaffolding(word) || aboutPeople.has(word),
+  );
   return [
     ...new Set(
       words.filter((word) => {

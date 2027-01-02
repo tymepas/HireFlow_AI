@@ -182,6 +182,110 @@ describe("dates and contact details (H2)", () => {
   });
 });
 
+describe("evidence next to contact details", () => {
+  const entry = (passage: string, more: Partial<Entry> = {}): Entry => ({
+    label: "TypeScript APIs", state: "supported", passages: [passage], ...more,
+  });
+
+  it("cites the part with the evidence, not the longest part", async () => {
+    const line = "TypeScript APIs, asha@example.com, enjoys long walks, chess, pottery and photography at weekends";
+    const ask = await pool([{ name: "Asha", resume: line, evidence: [entry(line)] }]);
+    for (const question of ["Who mentions TypeScript?", "Who has supported evidence for TypeScript?"]) {
+      const body = await ask(question);
+      expect(passagesOf(body), question).toEqual(["TypeScript APIs"]);
+      expect(findPassage(line, "TypeScript APIs")?.passage).toBe("TypeScript APIs");
+    }
+  });
+
+  it("cites every part that has some of the evidence", async () => {
+    const line = "Built APIs | 98765_43210 | in TypeScript | asha@example.com | likes chess";
+    const ask = await pool([{ name: "Asha", evidence: [entry(line)] }]);
+    expect(passagesOf(await ask("Who has supported evidence?"))).toEqual(["Built APIs", "in TypeScript"]);
+  });
+
+  it("keeps evidence in other words than the requirement", async () => {
+    const line = "Coached four juniors, asha@example.com";
+    const ask = await pool(
+      [{ name: "Asha", evidence: [entry(line, { label: "Mentoring or leadership" })] }],
+      ["Mentoring or leadership"],
+    );
+    expect(passagesOf(await ask("Who has supported evidence?"))).toEqual(["Coached four juniors"]);
+  });
+
+  it("does not cite a part that says the opposite once it is alone", async () => {
+    const line = "No experience with asha@example.com TypeScript";
+    const ask = await pool([
+      { name: "Approved", evidence: [entry(line)] },
+      { name: "Resume", resume: line },
+      { name: "Fine", evidence: [entry("Built TypeScript APIs.")] },
+    ]);
+    const status = await ask("Who has supported evidence for TypeScript?");
+    expect(names(status)).toEqual(["Fine"]);
+    expect(status.limitations.join(" ")).toContain("1 candidate has evidence that is not shown, because it cannot be cited without contact details.");
+    expect(names(await ask("Who mentions TypeScript?"))).toEqual(["Fine"]);
+  });
+
+  it("does not claim support when the only evidence is an address", async () => {
+    const ask = await pool([{ name: "Asha", evidence: [entry("typescript@example.com")] }]);
+    const body = await ask("Who has supported evidence for TypeScript?");
+    expect(body).toMatchObject({ outcome: "NO_MATCHES", matches: [] });
+    // It does not say that there is none.
+    expect(body.answer).toContain("No ledger entry about TypeScript that can be shown");
+    expect(names(await ask("Who mentions TypeScript?"))).toEqual([]);
+  });
+
+  it("shows an unclear entry as a status when its source cannot be cited", async () => {
+    const ask = await pool([{ name: "Asha", evidence: [entry("typescript@example.com", { state: "unclear" })] }]);
+    const body = await ask("Who has unclear evidence for TypeScript?");
+    expect(body.matches[0]?.findings[0]).toMatchObject({ state: "unclear", sources: [] });
+    expect(body.limitations.join(" ")).toContain("without a source passage is only a status");
+  });
+
+  it("leaves contact details out of everything in an answer", async () => {
+    const contacts = [
+      "asha [at] example [dot] com", "98765_43210", "98765\u221243210", "\uff19\uff18\uff17\uff16\uff15\uff14\uff13\uff12\uff11\uff10", "linkedin.com/in/asha-example",
+    ];
+    for (const contact of contacts) {
+      const line = `TypeScript APIs, ${contact}`;
+      const ask = await pool([
+        { name: "Asha", resume: `Summary\n${line}\nKafka | ${contact}`, evidence: [entry(line, { state: "unclear", summary: `Call ${contact}`, passages: [line, `TypeScript, ${contact}`], conflict: `Ask ${contact}` })] },
+        // An unread resume is shown with its file name.
+        { name: `cv ${contact}`, status: "PROCESSING" },
+      ]);
+      for (const question of ["Who mentions TypeScript?", "Who mentions Kafka?", "Who has unclear evidence?", "Which evidence items have conflicts?", "Which resumes have not been processed?"]) {
+        const body = await ask(question);
+        expect(body.outcome, question).toBe("ANSWERED");
+        expect(JSON.stringify(body), `${question} ${contact}`).not.toContain(contact);
+      }
+    }
+  });
+});
+
+it("only suggests questions that it can answer", async () => {
+  const ask = await pool([{ name: "Asha" }], ["Docker, Kubernetes", "Python/Java", "Female leaders", "TypeScript & React", "Kafka"]);
+  const { suggestedQuestions } = await ask("Who is the best candidate?");
+  expect(suggestedQuestions.slice(0, 2)).toEqual([
+    "Which candidates mention TypeScript and React?",
+    "Which candidates mention Kafka?",
+  ]);
+  for (const question of suggestedQuestions) {
+    expect(["ANSWERED", "NO_MATCHES"], question).toContain((await ask(question)).outcome);
+  }
+});
+
+describe("a status and another claim in one question (H1)", () => {
+  it("does not apply the status to both topics", async () => {
+    const ask = await pool([
+      { name: "Asha", resume: "Ran Kubernetes.", evidence: [{ label: "TypeScript APIs", state: "missing" }, { label: "Kubernetes operations", state: "supported", passages: ["Ran Kubernetes."] }] },
+      { name: "Bruno", evidence: [{ label: "TypeScript APIs", state: "missing" }, { label: "Kubernetes operations", state: "missing" }] },
+    ]);
+    const mixed = await ask("Who mentions Kubernetes and has no approved evidence for TypeScript?");
+    // Before, this returned Bruno, who does not mention Kubernetes, and left Asha out.
+    expect(mixed).toMatchObject({ outcome: "NOT_UNDERSTOOD", matches: [] });
+    expect(names(await ask("Who has no approved evidence for TypeScript?"))).toEqual(["Asha", "Bruno"]);
+  });
+});
+
 describe("long and repetitive resumes (H3)", () => {
   /** The longest time in which the API could not do anything else. */
   async function longestPause(work: () => Promise<unknown>) {
