@@ -30,7 +30,7 @@ export interface EndpointContext<C extends EndpointContract> extends ValidatedIn
   requestId: string;
   /** From the verified access token. */
   user: C["access"] extends "public" ? undefined : AuthUser;
-  /** The user is a member of this workspace. Scope every query to it. */
+  /** The user is a member of this workspace. Scope every query to it. Always in lower case. */
   workspaceId: C["access"] extends "workspace" ? string : undefined;
   /** Empty unless the contract is multipart. */
   files: UploadedFile[];
@@ -63,11 +63,14 @@ async function authorize(req: Request, access: Access, backend: Backend | undefi
   if (!header.success) {
     throw new AppError("WORKSPACE_REQUIRED", `Send a workspace UUID in the ${WORKSPACE_HEADER} header`);
   }
+  // PostgreSQL ignores the letter casing of a UUID, but lock keys, derived IDs and storage paths
+  // are text. One spelling from here on keeps them the same for every request.
+  const workspaceId = header.data.toLowerCase();
   // The same answer for "not a member" and "does not exist", so IDs cannot be probed.
-  if (!(await isWorkspaceMember(backend.prisma, header.data, user.id))) {
+  if (!(await isWorkspaceMember(backend.prisma, workspaceId, user.id))) {
     throw new AppError("FORBIDDEN", "You do not have access to this workspace");
   }
-  return { user, workspaceId: header.data };
+  return { user, workspaceId };
 }
 
 /**

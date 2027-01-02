@@ -42,21 +42,26 @@ afterAll(async () => {
 
 const { workspace } = fixtureIds;
 const RESUME = "Asha Example\nSkills\nRust and Quokka administration";
-const auth = async () => {
+const auth = async (workspaceId: string = workspace) => {
   const { id, email } = testUsers.recruiter;
   return {
     Authorization: `Bearer ${await supabase.signToken({ sub: id, email })}`,
-    "x-workspace-id": workspace,
+    "x-workspace-id": workspaceId,
   };
 };
 const appWith = (prisma = database.prisma, provider: AiProvider = new MockProvider()) =>
   testApp({ backend: testBackend(prisma, supabase.url, provider) }).app;
 type App = ReturnType<typeof appWith>;
 
-const upload = async (jobId: string, texts = [RESUME], app: App = appWith()) => {
+const upload = async (
+  jobId: string,
+  texts = [RESUME],
+  app: App = appWith(),
+  workspaceId: string = workspace,
+) => {
   const pending = request(app)
     .post(buildPath(endpoints.uploadResumes, { jobId }))
-    .set(await auth());
+    .set(await auth(workspaceId));
   texts.forEach((text, index) => pending.attach("files", Buffer.from(text), `resume-${index}.txt`));
   return pending;
 };
@@ -67,6 +72,15 @@ const accepted = (res: request.Response) => {
     return result.candidate.id;
   });
 };
+/** ACCEPTED, or the reason of a rejection, for every file. Sorted, because any request can be first. */
+const outcomes = (responses: request.Response[]) =>
+  responses
+    .flatMap((res) => {
+      expect(res.status).toBe(201);
+      return (res.body as ResumeUploadResponse).results;
+    })
+    .map((result) => (result.outcome === "REJECTED" ? result.reason : result.outcome))
+    .sort();
 const requirementIds = async (jobId: string) =>
   (await database.prisma.jobRequirement.findMany({ where: { jobId }, orderBy: { position: "asc" } })).map(
     ({ id }) => id,
@@ -434,14 +448,6 @@ describe("uploads of one known resume to another job at the same time", () => {
       },
     }) as unknown as PrismaClient;
   };
-  const outcomes = (responses: request.Response[]) =>
-    responses
-      .flatMap((res) => {
-        expect(res.status).toBe(201);
-        return (res.body as ResumeUploadResponse).results;
-      })
-      .map((result) => (result.outcome === "REJECTED" ? result.reason : result.outcome))
-      .sort();
   const ledgersOf = (jobId: string) => database.prisma.evidenceLedger.findMany({ where: { jobId } });
   const createdEvents = (ledgerIds: string[]) =>
     database.prisma.auditEvent.findMany({
@@ -519,6 +525,106 @@ describe("uploads of one known resume to another job at the same time", () => {
     expect(outcomes([await upload(jobId, [RESUME], appWith(prisma))])).toEqual(["DUPLICATE"]);
     expect(saved).toBeDefined();
     expect(await everything()).toEqual(saved);
+  });
+});
+
+describe("first uploads of one resume at the same time", () => {
+  // The fixture IDs hold only digits, so they look the same in any casing.
+  const lettered = "abcdef01-abcd-4abc-8abc-abcdefabcdef";
+  const mixed = "AbCdEf01-aBcD-4AbC-8aBc-ABCDEFabcdef";
+
+  /**
+   * Makes `count` uploads overlap as far as they can. All of them find no candidate and store
+   * their file. Then each one that looks for the candidate again, which it does under the lock,
+   * waits for the others to look too. With a shared lock they cannot, so the wait has a limit.
+   *
+   * The test database has one connection, which keeps the transactions apart even without a
+   * lock. `locks` therefore collects the keys: only equal ones exclude each other.
+   */
+  const overlapping = (count: number) => {
+    const locks: unknown[] = [];
+    const gate = () => {
+      let arrived = 0;
+      let open = () => {};
+      const opened = new Promise<void>((resolve) => (open = resolve));
+      return {
+        isOpen: () => arrived >= count,
+        arrive: () => {
+          arrived += 1;
+          if (arrived >= count) open();
+          return opened;
+        },
+      };
+    };
+    const stored = gate();
+    const looked = gate();
+    supabase.state.afterStore = stored.arrive;
+    const prisma = database.prisma.$extends({
+      query: {
+        $executeRaw: ({ args, query }) => {
+          locks.push(...args.values.filter((value) => String(value).startsWith("resume:")));
+          return query(args);
+        },
+        sourceDocument: {
+          findFirst: async ({ args, query }) => {
+            const isLocked = stored.isOpen();
+            const result = await query(args);
+            if (isLocked) {
+              await Promise.race([looked.arrive(), new Promise((resolve) => setTimeout(resolve, 300))]);
+            }
+            return result;
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    return { locks, app: appWith(prisma) };
+  };
+
+  it.each([
+    ["the same casing", [lettered, lettered]],
+    ["different casing", [lettered, lettered.toUpperCase(), mixed]],
+  ])("create one candidate when they write the workspace's UUID in %s", async (_name, spellings) => {
+    const { prisma } = database;
+    await prisma.workspace.create({ data: { id: lettered, name: "Lettered", slug: "lettered" } });
+    await prisma.workspaceMember.create({
+      data: { workspaceId: lettered, userId: testUsers.recruiter.id },
+    });
+    const { id: jobId } = await prisma.job.create({
+      data: { workspaceId: lettered, title: "Lettered", description: "Rust", status: "READY" },
+    });
+    await prisma.jobRequirement.create({
+      data: {
+        workspaceId: lettered, jobId, position: 0, label: "Rust", description: "Rust",
+        category: "OTHER", importance: "REQUIRED", sourceExcerpt: "Rust",
+      },
+    });
+
+    const { locks, app } = overlapping(spellings.length);
+    const responses = await Promise.all(
+      spellings.map((spelling) => upload(jobId, [RESUME], app, spelling)),
+    );
+
+    expect(outcomes(responses)).toEqual(["ACCEPTED", ...spellings.slice(1).map(() => "DUPLICATE")]);
+    const where = { workspaceId: lettered };
+    const candidates = await prisma.candidate.findMany({ where });
+    expect(candidates).toHaveLength(1);
+    const documents = await prisma.sourceDocument.findMany({ where });
+    expect(documents).toMatchObject([{ candidateId: candidates[0]?.id }]);
+    expect(await prisma.evidenceLedger.findMany({ where })).toMatchObject([
+      { jobId, candidateId: candidates[0]?.id },
+    ]);
+    const events = await prisma.auditEvent.findMany({ where });
+    expect(events.map(({ action }) => action).sort()).toEqual([
+      "CANDIDATE_CREATED",
+      "DOCUMENT_UPLOADED",
+      "LEDGER_CREATED",
+    ]);
+    // The files of the others were removed, and the path does not depend on the casing.
+    expect([...supabase.files.keys()]).toEqual([
+      `${lettered}/${candidates[0]?.id}/${documents[0]?.id}`,
+    ]);
+    expect(locks).toHaveLength(spellings.length);
+    expect(new Set(locks).size).toBe(1);
   });
 });
 
