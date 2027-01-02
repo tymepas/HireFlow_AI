@@ -253,6 +253,84 @@ describe("repeating a request with its idempotency key", () => {
     expect(elsewhere.body.workspaceId).toBe(otherWorkspace);
   });
 
+  describe("in a workspace whose UUID is written with other letter casing", () => {
+    // The fixture IDs hold only digits, so they look the same in any casing.
+    const lettered = "abcdef01-abcd-4abc-8abc-abcdefabcdef";
+    const mixed = "AbCdEf01-aBcD-4AbC-8aBc-ABCDEFabcdef";
+    const jobs = () => database.prisma.job.findMany({ where: { workspaceId: lettered } });
+    const events = () => database.prisma.auditEvent.findMany({ where: { workspaceId: lettered } });
+
+    beforeEach(async () => {
+      await database.prisma.workspace.create({
+        data: { id: lettered, name: "Lettered", slug: "lettered" },
+      });
+      await database.prisma.workspaceMember.create({
+        data: { workspaceId: lettered, userId: testUsers.recruiter.id },
+      });
+    });
+
+    it.each([
+      ["lower case first", [lettered, lettered.toUpperCase(), mixed]],
+      ["upper case first", [lettered.toUpperCase(), mixed, lettered]],
+    ])("returns the same job and records it once, %s", async (_name, spellings) => {
+      const body = keyed();
+      const answers = [];
+      for (const spelling of spellings) {
+        answers.push(await create(body, await headers(testUsers.recruiter, spelling)));
+      }
+      expect(answers.map(({ status }) => status)).toEqual([201, 201, 201]);
+      const [first] = answers;
+      for (const answer of answers) expect(answer.body).toEqual(first?.body);
+      expect(first?.body.workspaceId).toBe(lettered);
+      expect((await jobs()).map(({ id }) => id)).toEqual([first?.body.id]);
+      expect(await events()).toMatchObject([{ action: "JOB_CREATED", entityId: first?.body.id }]);
+    });
+
+    it("creates one job when the requests arrive at the same time", async () => {
+      const body = keyed();
+      const auths = await Promise.all(
+        [lettered, lettered.toUpperCase(), mixed].map((id) => headers(testUsers.recruiter, id)),
+      );
+      const answers = await Promise.all(auths.map((auth) => create(body, auth)));
+      expect(answers.map(({ status }) => status)).toEqual([201, 201, 201]);
+      expect(new Set(answers.map((answer) => answer.body.id)).size).toBe(1);
+      expect(await jobs()).toHaveLength(1);
+      expect(await events()).toMatchObject([{ action: "JOB_CREATED" }]);
+    });
+
+    it("still refuses the key with other details", async () => {
+      const body = keyed();
+      await create(body, await headers(testUsers.recruiter, lettered));
+      const before = await snapshot();
+      const upper = await headers(testUsers.recruiter, lettered.toUpperCase());
+      const res = await create({ ...body, title: "Something else" }, upper);
+      expect([res.status, res.body.error.code]).toEqual([409, "CONFLICT"]);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("still refuses someone who is not a member", async () => {
+      const body = keyed();
+      await create(body, await headers(testUsers.recruiter, lettered));
+      const before = await snapshot();
+      const res = await create(body, await headers(testUsers.outsider, lettered.toUpperCase()));
+      expect([res.status, res.body.error.code]).toEqual([403, "FORBIDDEN"]);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    // PostgreSQL itself would read the first two as the same UUID.
+    it.each([
+      ["in braces", `{${lettered}}`],
+      ["without hyphens", lettered.replaceAll("-", "")],
+      ["cut short", lettered.slice(0, -1)],
+      ["with a letter that is not hexadecimal", lettered.replace("a", "g")],
+    ])("refuses a workspace UUID %s, and saves nothing", async (_name, malformed) => {
+      const before = await snapshot();
+      const res = await create(keyed(), await headers(testUsers.recruiter, malformed));
+      expect([res.status, res.body.error.code]).toEqual([400, "WORKSPACE_REQUIRED"]);
+      expect(await snapshot()).toEqual(before);
+    });
+  });
+
   it("does not let a key choose or reveal a job's ID", async () => {
     const res = await create({ ...valid, idempotencyKey: fixtureIds.job });
     expect(res.status).toBe(201);

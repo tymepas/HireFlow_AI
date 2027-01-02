@@ -221,18 +221,22 @@ async function addMissingItems(
  * Creates the ledger for a candidate and job, and a "missing" item for every
  * requirement that has none. Safe to repeat. The requirements must come from
  * `lockJobForLedger` in the same transaction.
+ *
+ * `created` is decided while the lock is held, so of several simultaneous calls it is true
+ * only for the one whose transaction adds the ledger.
  */
 export async function ensureLedger(
   tx: Prisma.TransactionClient,
   ids: { workspaceId: string; jobId: string; candidateId: string },
   requirementIds: string[],
-): Promise<{ ledgerId: string }> {
+): Promise<{ ledgerId: string; created: boolean }> {
   const { workspaceId, jobId, candidateId } = ids;
-  await lockFor(tx, `ledger:${jobId}:${candidateId}`);
+  // In lower case, because the same UUID in other casing must be the same lock.
+  await lockFor(tx, `ledger:${jobId}:${candidateId}`.toLowerCase());
   const existing = await findLedger(tx, workspaceId, jobId, candidateId);
   const ledger = existing ?? { ...(await tx.evidenceLedger.create({ data: ids })), items: [] };
   await addMissingItems(tx, workspaceId, [ledger], requirementIds);
-  return { ledgerId: ledger.id };
+  return { ledgerId: ledger.id, created: !existing };
 }
 
 /**

@@ -1,4 +1,10 @@
-import { buildPath, endpoints, type JobStatus, type ResumeUploadResponse } from "@hireflow/shared";
+import {
+  buildPath,
+  endpoints,
+  type JobStatus,
+  type MapEvidenceResponse,
+  type ResumeUploadResponse,
+} from "@hireflow/shared";
 import { fixtureIds } from "@hireflow/shared/fixtures";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -403,6 +409,117 @@ it("keeps every source and evidence reference valid after a replacement", async 
       orderBy: { id: "asc" },
     }),
   ).toEqual(others);
+});
+
+describe("uploads of one known resume to another job at the same time", () => {
+  /**
+   * Holds back each of the first `count` uploads after it has read the candidate, until all of
+   * them have. None of them has seen a ledger then, so only the lock can tell them apart.
+   */
+  const afterAllHaveRead = (count: number) => {
+    let waiting = 0;
+    let release = () => {};
+    const everyone = new Promise<void>((resolve) => (release = resolve));
+    return database.prisma.$extends({
+      query: {
+        candidate: {
+          findFirst: async ({ args, query }) => {
+            const result = await query(args);
+            waiting += 1;
+            if (waiting === count) release();
+            await everyone;
+            return result;
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+  };
+  const outcomes = (responses: request.Response[]) =>
+    responses
+      .flatMap((res) => {
+        expect(res.status).toBe(201);
+        return (res.body as ResumeUploadResponse).results;
+      })
+      .map((result) => (result.outcome === "REJECTED" ? result.reason : result.outcome))
+      .sort();
+  const ledgersOf = (jobId: string) => database.prisma.evidenceLedger.findMany({ where: { jobId } });
+  const createdEvents = (ledgerIds: string[]) =>
+    database.prisma.auditEvent.findMany({
+      where: { action: "LEDGER_CREATED", entityId: { in: ledgerIds } },
+    });
+
+  it.each([2, 5])("creates and records one ledger for %i requests", async (count) => {
+    const [candidateId] = accepted(await upload(fixtureIds.job));
+    const jobId = await approvedJob();
+    const before = await everything();
+    const app = appWith(afterAllHaveRead(count));
+    const responses = await Promise.all(
+      Array.from({ length: count }, () => upload(jobId, [RESUME], app)),
+    );
+
+    expect(outcomes(responses)).toEqual([
+      "ACCEPTED",
+      ...Array.from({ length: count - 1 }, () => "DUPLICATE"),
+    ]);
+    const ledgers = await ledgersOf(jobId);
+    expect(ledgers).toMatchObject([{ candidateId, version: 1 }]);
+    expect(await createdEvents(ledgers.map(({ id }) => id))).toHaveLength(1);
+    expect(await evidenceOf(jobId)).toEqual(await requirementIds(jobId));
+    // No other event, candidate, document or file either.
+    const after = await everything();
+    expect(after.events).toHaveLength(before.events.length + 1);
+    expect(after.candidates).toEqual(before.candidates);
+    expect(after.documents).toEqual(before.documents);
+    expect(after.files).toEqual(before.files);
+  });
+
+  it("creates one ledger when the requests write the job's UUID in different casing", async () => {
+    accepted(await upload(fixtureIds.job));
+    const id = "abcdef01-abcd-4abc-8abc-abcdefabcdef";
+    await database.prisma.job.create({
+      data: { id, workspaceId: workspace, title: "Lettered", description: "Rust", status: "READY" },
+    });
+    await database.prisma.jobRequirement.create({
+      data: {
+        workspaceId: workspace, jobId: id, position: 0, label: "Rust", description: "Rust",
+        category: "OTHER", importance: "REQUIRED", sourceExcerpt: "Rust",
+      },
+    });
+    const app = appWith(afterAllHaveRead(2));
+    const responses = await Promise.all([
+      upload(id, [RESUME], app),
+      upload(id.toUpperCase(), [RESUME], app),
+    ]);
+    expect(outcomes(responses)).toEqual(["ACCEPTED", "DUPLICATE"]);
+    const ledgers = await ledgersOf(id);
+    expect(ledgers).toHaveLength(1);
+    expect(await createdEvents(ledgers.map((ledger) => ledger.id))).toHaveLength(1);
+  });
+
+  it("leaves a ledger alone that was created and reviewed in the meantime", async () => {
+    accepted(await upload(fixtureIds.job));
+    const jobId = await approvedJob();
+    let saved: unknown;
+    const prisma = afterCandidateIsFound(async () => {
+      const [candidateId = ""] = accepted(await upload(jobId));
+      const post = async (path: string) => {
+        const res = await request(appWith()).post(path).set(await auth()).send({});
+        expect(res.status).toBe(200);
+        return res.body;
+      };
+      await post(buildPath(endpoints.processCandidate, { candidateId }));
+      const { proposals } = (await post(
+        buildPath(endpoints.mapEvidence, { jobId, candidateId }),
+      )) as MapEvidenceResponse;
+      const proposalId = proposals[0]?.id ?? "";
+      await post(buildPath(endpoints.approveEvidenceProposal, { proposalId }));
+      expect(await ledgersOf(jobId)).toMatchObject([{ version: 2 }]);
+      saved = await everything();
+    });
+    expect(outcomes([await upload(jobId, [RESUME], appWith(prisma))])).toEqual(["DUPLICATE"]);
+    expect(saved).toBeDefined();
+    expect(await everything()).toEqual(saved);
+  });
 });
 
 it("locks the job, then reads its requirements, then refers to them, in one transaction", async () => {

@@ -22,10 +22,13 @@ import { toPage, withIsoDates } from "./mapping.js";
  * The ID of the job that a key creates, so that the job itself is the record of the key. It
  * also depends on the user and the workspace: nobody can choose an ID, or find out with a key
  * whether someone else's job exists.
+ *
+ * All three are UUIDs, which mean the same in any letter casing, so the casing must not
+ * change the ID. PostgreSQL finds the same workspace for each of them.
  */
 function jobIdFor({ workspaceId, userId }: AuditContext, idempotencyKey: string): string {
   const bytes = createHash("sha256")
-    .update(["create-job", workspaceId, userId, idempotencyKey.toLowerCase()].join(":"))
+    .update(["create-job", workspaceId, userId, idempotencyKey].join(":").toLowerCase())
     .digest()
     .subarray(0, 16);
   // A version 8 UUID, the version for IDs that an application derives itself.

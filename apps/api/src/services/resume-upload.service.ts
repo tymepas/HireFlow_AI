@@ -174,31 +174,40 @@ async function addToJob(
   candidate: CandidateWithDetail,
   fileName: string,
 ): Promise<Result | null> {
+  // Only to answer early. Another request can add the ledger after the candidate was read.
   if (candidate.ledgers.some((ledger) => ledger.jobId === jobId)) return null;
-  await prisma.$transaction((tx) => createLedger(tx, context, jobId, candidate.id));
-  return accepted(candidate, fileName);
+  const created = await prisma.$transaction((tx) => createLedger(tx, context, jobId, candidate.id));
+  return created ? accepted(candidate, fileName) : null;
 }
 
-/** Throws when the job no longer takes resumes, so that the caller's transaction saves nothing. */
+/**
+ * False when the ledger was there already, which is then not recorded again. Throws when the
+ * job no longer takes resumes, so that the caller's transaction saves nothing.
+ */
 async function createLedger(
   tx: Parameters<typeof ensureLedger>[0],
   context: AuditContext,
   jobId: string,
   candidateId: string,
   ...earlierEvents: NewAuditEvent[]
-) {
+): Promise<boolean> {
   const requirementIds = await lockJobForLedger(tx, context.workspaceId, jobId);
-  const { ledgerId } = await ensureLedger(
+  const { ledgerId, created } = await ensureLedger(
     tx,
     { workspaceId: context.workspaceId, jobId, candidateId },
     requirementIds,
   );
-  await recordAudit(tx, context, ...earlierEvents, {
-    action: "LEDGER_CREATED",
-    entityType: "EVIDENCE_LEDGER",
-    entityId: ledgerId,
-    summary: "Evidence ledger created with every requirement missing",
-  });
+  const events = [...earlierEvents];
+  if (created) {
+    events.push({
+      action: "LEDGER_CREATED",
+      entityType: "EVIDENCE_LEDGER",
+      entityId: ledgerId,
+      summary: "Evidence ledger created with every requirement missing",
+    });
+  }
+  if (events.length > 0) await recordAudit(tx, context, ...events);
+  return created;
 }
 
 function accepted(candidate: CandidateWithDetail, fileName: string): Result {
