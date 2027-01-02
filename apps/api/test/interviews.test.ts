@@ -209,6 +209,52 @@ describe("interview questions", () => {
     expect(new Set(questions.map((item) => item.requirementId)).size).toBe(questions.length);
   });
 
+  it("saves one initial question per requirement when the model repeats one", async () => {
+    const id = await start(asha);
+    const question = {
+      requirementId: requirements.postgres,
+      noteId: null,
+      text: "Which PostgreSQL schemas did you design?",
+      rationale: "Open",
+    };
+    const other = {
+      ...question,
+      requirementId: requirements.kubernetes,
+      text: "What did you run on Kubernetes?",
+    };
+    provider.questions = [
+      question,
+      { ...question, text: "Which PostgreSQL queries did you tune?" },
+      other,
+    ];
+    const response = await ask(id);
+    expect(response.status).toBe(201);
+    const { questions } = response.body as QuestionList;
+    expect(
+      questions.map(({ requirementId, text, position }) => ({ requirementId, text, position })),
+    ).toEqual([
+      { requirementId: question.requirementId, text: question.text, position: 0 },
+      { requirementId: other.requirementId, text: other.text, position: 1 },
+    ]);
+    expect((await open(id)).questions).toEqual(questions);
+  });
+
+  it("keeps several follow-ups about the same requirement", async () => {
+    const id = await start(asha);
+    const note = await write(id, NOTE);
+    const question = { requirementId: requirements.kubernetes, noteId: note.id, rationale: "Open" };
+    provider.questions = [
+      { ...question, text: "Which services did you deploy?" },
+      { ...question, text: "Who managed the cluster?" },
+    ];
+    const { questions } = (await followUp(id, [note.id])).body as QuestionList;
+    expect(questions.map(({ text }) => text)).toEqual([
+      "Which services did you deploy?",
+      "Who managed the cluster?",
+    ]);
+    expect((await open(id)).questions).toEqual(questions);
+  });
+
   it("gives the agent approved evidence and the resume, and drops questions that break a rule", async () => {
     const id = await start(asha);
     const question = {
