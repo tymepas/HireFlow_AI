@@ -5,7 +5,7 @@ const activeOn = (pathname: string) =>
   NAV_ITEMS.filter((item) => isActivePath(item.href, pathname)).map((item) => item.label);
 
 describe("isActivePath", () => {
-  it("selects Dashboard on its own page, not on the public landing page", () => {
+  it("selects Dashboard on its own page, not on the root page", () => {
     expect(activeOn("/dashboard")).toEqual(["Dashboard"]);
     expect(activeOn("/")).toEqual([]);
   });

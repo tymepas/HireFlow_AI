@@ -43,7 +43,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. The page should show "API connected". The API runs at <http://localhost:4000/api/v1/health>.
+Open <http://localhost:3000>. Without a Supabase project, the page says that sign-in is not set up. With one, it opens sign-in, or the dashboard if you are signed in. The API runs at <http://localhost:4000/api/v1/health>.
 
 No environment file is needed for this. To sign in, [connect a Supabase project](docs/supabase-setup.md) first. To change other settings, copy the placeholders and edit the copies:
 

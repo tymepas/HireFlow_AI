@@ -22,6 +22,45 @@ test("a protected page asks for sign-in, returns afterwards and survives a reloa
   await expect(page.getByText("Northwind Demo Workspace")).toBeVisible();
 });
 
+test("the root page sends a signed-out visitor to sign-in, then to the dashboard", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL("/sign-in?next=%2F");
+  await expect(page.getByText("Your session has ended")).toBeHidden();
+  await signIn(page, recruiter);
+  await expect(page).toHaveURL("/dashboard");
+  await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+});
+
+test("the root page waits for the session, then opens the dashboard", async ({ page }) => {
+  await page.goto("/sign-in");
+  await signIn(page, recruiter);
+  await expect(page).toHaveURL("/dashboard");
+
+  const visited: string[] = [];
+  page.on("framenavigated", (frame) => visited.push(new URL(frame.url()).pathname));
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/me", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/");
+  await expect(page.getByText("Checking your session…")).toBeVisible();
+  await expect(page).toHaveURL("/");
+  release();
+  await expect(page).toHaveURL("/dashboard");
+  await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+  // Next.js can report the same address twice while a page loads.
+  expect([...new Set(visited)]).toEqual(["/", "/dashboard"]);
+});
+
+test("the root page explains a missing workspace instead of redirecting", async ({ page }) => {
+  await page.goto("/");
+  await signIn(page, newcomer);
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("do not have access to a workspace yet")).toBeVisible();
+});
+
 test("signing in without a return path opens the dashboard", async ({ page }) => {
   await page.goto("/sign-in");
   await expect(page).toHaveTitle("Sign in | HireFlow AI");

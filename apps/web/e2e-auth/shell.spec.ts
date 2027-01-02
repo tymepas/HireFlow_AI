@@ -43,6 +43,16 @@ test("the dashboard reaches the API", async ({ page }) => {
   await expect(page.getByText("API connected")).toBeVisible();
 });
 
+test("the dashboard explains when the API health check fails and can recover", async ({ page }) => {
+  await page.route("**/api/v1/health", (route) => route.abort());
+  await page.goto("/sign-in");
+  await signIn(page, recruiter);
+  await expect(page.getByText("API not reachable")).toBeVisible();
+  await page.unroute("**/api/v1/health");
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByText("API connected")).toBeVisible();
+});
+
 test("the phone menu opens, navigates and closes", async ({ page }) => {
   await page.setViewportSize(phone);
   await page.goto("/sign-in");
