@@ -20,7 +20,8 @@ export function SourceList({ sources, open = false }: { sources: SourcePassage[]
             <blockquote className="font-serif leading-relaxed [overflow-wrap:anywhere]">
               <mark className="bg-source-highlight text-inherit">{source.passage}</mark>
             </blockquote>
-            <p className="mt-1 text-xs text-muted-foreground">{describe(source)}</p>
+            {/* Not muted-foreground: too faint on the tinted background of a suggestion. */}
+            <p className="mt-1 text-xs text-foreground/80">{describe(source)}</p>
           </li>
         ))}
       </ul>

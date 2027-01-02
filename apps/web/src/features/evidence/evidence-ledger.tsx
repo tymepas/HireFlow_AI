@@ -175,9 +175,10 @@ function LedgerItem({
         <EvidenceStateLabel state={item.state} />
       </div>
       <EvidenceClaim claim={item} />
-      {proposals.map((proposal) => (
+      {proposals.map((proposal, index) => (
         <ProposalReview
           key={proposal.id}
+          label={`Suggested change for ${requirement.label}${proposals.length > 1 ? `, ${index + 1} of ${proposals.length}` : ""}`}
           proposal={proposal}
           item={item}
           onReviewed={onReviewed}
