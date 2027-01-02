@@ -2,7 +2,7 @@
 
 The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoints.ts). It defines every path, schema, status code and owner, and both apps import it. This page is a summary.
 
-**27 of 31 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
+**28 of 31 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
 
 ## Conventions
 
@@ -20,10 +20,11 @@ The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoin
 | --- | --- | --- | --- | --- | --- |
 | `getHealth` | `GET /health` | Report that the API process is running | 200 | Shared | **Yes** |
 | `getCurrentUser` | `GET /me` | Get the signed-in user and their workspaces | 200 | Shared | **Yes** |
-| `createJob` | `POST /jobs` | Create a job from a pasted description | 201 | Abhijit | No |
+| `createJob` | `POST /jobs` | Create a job from a pasted description | 201 | Abhijit | **Yes** |
 | `listJobs` | `GET /jobs` | List jobs, newest first | 200 | Abhijit | **Yes** |
 | `getJob` | `GET /jobs/:jobId` | Get a job with its requirements | 200 | Abhijit | **Yes** |
-| `analyzeJob` | `POST /jobs/:jobId/analyze` | Extract requirements. CONFLICT once evidence has been mapped against them | 200 | Abhijit | No |
+| `analyzeJob` | `POST /jobs/:jobId/analyze` | Extract requirements for approval. CONFLICT while an analysis runs, and once the job has requirements, unless they are unapproved, unused, `replaceUnapproved` is set and `requirementIds` names exactly them | 200 | Abhijit | **Yes** |
+| `approveRequirements` | `POST /jobs/:jobId/requirements/approve` | Approve a draft's requirements, with a recruiter's corrections, and make the job READY. CONFLICT when they are not the ones the job has now, or are already approved | 200 | Abhijit | **Yes**, needs the fourth migration |
 | `uploadResumes` | `POST /jobs/:jobId/resumes` | Upload resumes as multipart form data in the `files` field | 201 | Garvit | **Yes** |
 | `listCandidates` | `GET /candidates` | List candidates, newest first, optionally for one job | 200 | Garvit | **Yes** |
 | `getCandidate` | `GET /candidates/:candidateId` | Get a candidate with document metadata | 200 | Garvit | **Yes** |
@@ -111,9 +112,19 @@ Approve and reject take `{ "explanation": "..." }`, or an empty object. There is
 
 Approve returns the proposal, the updated item and the new `ledgerVersion`. Reject returns the proposal. Use `isProposalStale(proposal, item)` to warn before the recruiter clicks approve.
 
+## Creating a job
+
+`createJob` takes a `title` (up to 200 characters), a `description` (up to 50,000), and an optional `department` and `location` (up to 120 each, null when left out). Text is trimmed. An empty or blank `department` or `location` is refused with `400 VALIDATION_ERROR`: leave the field out or send `null` instead. Text made only of characters that cannot be seen, such as zero-width spaces, soft hyphens or Hangul fillers, is refused in every field, and so are a NUL character and half of a surrogate pair, such as a cut-off emoji. Inside visible text, invisible characters stay, because some scripts and emoji need them.
+
+The response is the job itself, with the status `DRAFT` and no requirements. There is no workspace or status field: sending one is a validation error. Two identical requests create two jobs, unless they have the same `idempotencyKey`.
+
+**Send an `idempotencyKey`,** a UUID of your own, so that a request without an answer can be repeated safely. The same user sending the same key and details in the same workspace gets the job that already exists, as it is now, and no second audit event. The same key with other details is `409 CONFLICT`. Use a new key for a new job, also when its details are the same. The key needs no column: the API derives the job's ID from it. It therefore works for as long as the job exists.
+
 ## Resume upload
 
 Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The type is decided by the contents and must match the extension. Files succeed or fail separately: the response is `201` with one result per file, in order. A request that is malformed or cut short is refused as a whole with `400 VALIDATION_ERROR`, and nothing from it is saved. See the [limits](upload-limits.md).
+
+**Only a `READY` job with at least one requirement takes resumes.** For any other the answer is `409 CONFLICT`, before a file is stored. The job is checked again, under a lock, in the transaction that saves each file and its ledger, so a job that changes or is deleted during the upload ends it with `409` or `404`. That file leaves nothing behind, and files saved before it stay.
 
 | Reason | Meaning |
 | --- | --- |
@@ -131,6 +142,14 @@ Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The 
 An accepted candidate has the status `PROCESSING` and no profile. Call `processCandidate` next. It is safe to repeat: a finished candidate is returned unchanged, a failed one is tried again, and `409 CONFLICT` means a run is already active.
 
 ## Evidence mapping
+
+`analyzeJob` returns the job, its requirements and `discarded`: the number of requirements the AI returned that were not saved. Show that number, because the list may be incomplete. Only this answer has it, and `discardedSources`.
+
+`discardedSources` holds the passages of the description that those requirements came from: `excerpt`, the description's own words and never the model's, `start`, its offset in `job.description`, and `truncated`. Each passage is there once, in the order of the description, with at most 500 characters and at most 40 of them. There can be fewer than `discarded`, because several can share a passage and some quote text that is not there. Never show them as requirements.
+
+The body is optional. To replace requirements, send `{ "replaceUnapproved": true, "requirementIds": [...] }` with the IDs of all the requirements the page shows. If the job has others by then, for example because another tab analyzed it, the answer is `409 CONFLICT` and nothing changes: read the job again. `replaceUnapproved` without the IDs is still a valid request, but it never replaces anything.
+
+`approveRequirements` takes `{ "requirements": [{ "id", "updatedAt" }], "removed": [{ "id", "updatedAt" }] }`, which together name every requirement the page shows. To correct one, add `label`, `category`, `importance` or `sourceExcerpt` to it. It returns the job and its requirements. After a `409 CONFLICT`, read the job again: it shows whether the list changed, the job is already approved, or evidence depends on something that was changed. A `VALIDATION_ERROR` names the requirement by its place in the request, such as `body.requirements.2.label`. See [the rules](job-requirements-contract.md#recording-the-approval).
 
 `mapEvidence` needs a `READY` job and a `READY` candidate. It returns the unchanged ledger, every open proposal for it, and `discarded`: the number of suggestions dropped because a quote could not be used. Show that number, because it tells the recruiter that something was held back.
 
@@ -152,6 +171,8 @@ All four return `200`. Each match has one or more findings, and `basis` says whe
 | `APPROVED_LEDGER` | A ledger entry, with its requirement, state and conflict flag | At least one, unless the state is `missing` or `unclear` |
 | `RESUME` | The resume says so. Nobody has reviewed it | At least one |
 | `NOT_READ` | The resume has not been read, so nothing is known | None |
+
+**Only `READY` jobs count.** The requirements of any other job do not add words that a question may use, are not in `suggestedQuestions`, and have no ledger entries in an answer, also without a `jobId`. Resumes of its candidates can still be searched. When the question is about such a job, `limitations` says that its requirements were not used.
 
 Waiting suggestions never appear as findings. `limitations` says how many there are, how many resumes could not be searched, and how many candidates only deny the topic. **Always show the limitations:** they also say when a match is unclear, when an entry has no source, and when a list is not complete. Matches are alphabetical. `interpretedBy` is `RULES` in mock mode and `MODEL` in live mode.
 

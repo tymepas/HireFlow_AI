@@ -24,7 +24,7 @@ import {
   type InterviewWithDetail,
   type InterviewWithNames,
 } from "../repositories/interview.repository.js";
-import { findJobWithRequirements } from "../repositories/job.repository.js";
+import { findJobWithRequirements, lockJobForLedger } from "../repositories/job.repository.js";
 import { AppError } from "../utils/errors.js";
 import { requireCandidate } from "./candidate.service.js";
 import { ledgerContext, mapNotes, readableResumes } from "./evidence-mapping.service.js";
@@ -111,12 +111,9 @@ export async function createInterview(
   }
 
   const session = await prisma.$transaction(async (tx) => {
+    const requirementIds = await lockJobForLedger(tx, workspaceId, jobId);
     // Adds requirements that the job gained after the ledger was created.
-    const { ledgerId } = await ensureLedger(
-      tx,
-      { workspaceId, jobId, candidateId },
-      job.requirements.map(({ id }) => id),
-    );
+    const { ledgerId } = await ensureLedger(tx, { workspaceId, jobId, candidateId }, requirementIds);
     const created = await tx.interviewSession.create({ data: { workspaceId, ledgerId, title } });
     await recordAudit(tx, context, {
       action: "INTERVIEW_CREATED",

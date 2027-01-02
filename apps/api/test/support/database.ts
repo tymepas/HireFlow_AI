@@ -52,6 +52,7 @@ export async function startTestDatabase() {
     },
   };
 }
+
 export type TestDatabase = Awaited<ReturnType<typeof startTestDatabase>>;
 
 /** Maps the API shape to database columns. */

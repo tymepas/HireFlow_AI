@@ -63,11 +63,11 @@ npm run db:migrate:deploy -w @hireflow/api
 
 Run `npm run supabase:check` again. No line may say `FAIL`, and these three must say `PASS`:
 
-- `3 of 3 migrations are applied`
+- `4 of 4 migrations are applied`
 - `Row level security is on for every table`
 - `The public API roles have no access to the migration history`
 
-The third migration, `protect_migration_history`, closes Prisma's own history table. Supabase otherwise gives the public roles every privilege on it.
+The third migration, `protect_migration_history`, closes Prisma's own history table. Supabase otherwise gives the public roles every privilege on it. The fourth, `job_audit_actions`, adds the audit actions for approved requirements and failed analyses. **Apply it before the API that writes them starts.**
 
 ## 4. API on Render
 
@@ -186,7 +186,7 @@ Do not run the `supabase:verify-*` commands here. They are for the development p
 | The website says it could not reach the API | Render is waking up, `CORS_ORIGINS` is not exact, or `NEXT_PUBLIC_API_URL` was wrong when the site was built |
 | Health works, but signing in ends with an error | The database password, the certificate or the signing key. Run `npm run supabase:check` in `HireFlow_prod` |
 | "No workspace" after signing in | Run `access:grant` for that user |
-| A new version is broken | Roll back to the previous deployment in Render or Vercel. The migrations so far only add to the database, so an earlier version still works with it |
+| A new version is broken | Roll back to the previous deployment in Render or Vercel. The migrations so far only add to the database, so an earlier version still works with it. One exception: a version from before `JOB_ANALYSIS_FAILED` cannot show the audit history once a failed analysis is in it. Do not delete the events, roll forward |
 
 If deployment does not work in time, submit the recorded demo from a local run.
 

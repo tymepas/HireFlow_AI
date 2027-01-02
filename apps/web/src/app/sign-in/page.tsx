@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { safeReturnPath, SignInForm } from "@/features/auth";
 
-export const metadata: Metadata = { title: "Sign in | HireFlow AI" };
+export const metadata: Metadata = { title: "Sign in" };
 
-/** Change this to the dashboard once it exists. */
-const AFTER_SIGN_IN = "/account";
+/** Used when the link to this page does not ask for a valid return path. */
+const AFTER_SIGN_IN = "/dashboard";
 
 export default async function SignInPage({
   searchParams,

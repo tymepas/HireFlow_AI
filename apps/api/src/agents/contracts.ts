@@ -12,6 +12,7 @@ import type { AgentName } from "../ai/provider.js";
 import { candidateQueryPrompt } from "../prompts/candidate-query.js";
 import { evidenceMappingPrompt } from "../prompts/evidence-mapping.js";
 import { interviewIntelligencePrompt } from "../prompts/interview-intelligence.js";
+import { jdAnalyzerPrompt } from "../prompts/jd-analyzer.js";
 import { resumeIntelligencePrompt } from "../prompts/resume-intelligence.js";
 import { CandidateQueryPlanSchema } from "../queries/plan.js";
 
@@ -80,7 +81,7 @@ export const jdAnalyzerAgent = defineAgent({
       )
       .max(40),
   }),
-  buildPrompt: null,
+  buildPrompt: jdAnalyzerPrompt,
 });
 
 /** Text copied from the source. The API looks it up and adds the page and section. */

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildPath, endpoints, type EndpointContract } from "../src/index.js";
+import { jobDetailFixture } from "../src/fixtures/index.js";
+import {
+  buildPath,
+  endpoints,
+  MAX_DISCARDED_EXCERPT,
+  MAX_DISCARDED_SOURCES,
+  type EndpointContract,
+} from "../src/index.js";
 
 const all = Object.entries(endpoints) as [string, EndpointContract][];
 
@@ -20,8 +27,11 @@ describe("endpoint contracts", () => {
     expect(implemented).toEqual([
       "getHealth",
       "getCurrentUser",
+      "createJob",
       "listJobs",
       "getJob",
+      "analyzeJob",
+      "approveRequirements",
       "uploadResumes",
       "listCandidates",
       "getCandidate",
@@ -54,6 +64,38 @@ describe("endpoint contracts", () => {
       ["getHealth", "public"],
       ["getCurrentUser", "user"],
     ]);
+  });
+
+  it("lets an analysis replace requirements only when asked to", () => {
+    const { body, response } = endpoints.analyzeJob;
+    expect(body.parse({})).toEqual({ replaceUnapproved: false, requirementIds: [] });
+    // Clients from before `requirementIds` still send a valid request.
+    expect(body.parse({ replaceUnapproved: true })).toEqual({ replaceUnapproved: true, requirementIds: [] });
+    const requirementIds = jobDetailFixture.requirements.map(({ id }) => id);
+    expect(body.parse({ replaceUnapproved: true, requirementIds }).requirementIds).toEqual(requirementIds);
+    for (const wrong of ["x", ["x"], [1], null, Array.from({ length: 501 }, () => requirementIds[0])]) {
+      expect(body.safeParse({ requirementIds: wrong }).success).toBe(false);
+    }
+    expect(body.safeParse({ force: true }).success).toBe(false);
+    // A client must be able to say that the list may be incomplete.
+    expect(response.safeParse(jobDetailFixture).success).toBe(false);
+    expect(response.safeParse({ ...jobDetailFixture, discarded: 2 }).success).toBe(false);
+    expect(response.safeParse({ ...jobDetailFixture, discarded: 2, discardedSources: [] }).success).toBe(true);
+  });
+
+  it("returns discarded passages unchanged, and only a limited amount of them", () => {
+    const { response } = endpoints.analyzeJob;
+    const answer = (...discardedSources: unknown[]) =>
+      response.safeParse({ ...jobDetailFixture, discarded: 50, discardedSources });
+    const source = { excerpt: " Two  spaces\n", start: 3, truncated: false };
+    expect(answer(source).data?.discardedSources).toEqual([source]);
+    expect(answer({ ...source, excerpt: "x".repeat(MAX_DISCARDED_EXCERPT) }).success).toBe(true);
+    for (const wrong of [{ excerpt: "x".repeat(MAX_DISCARDED_EXCERPT + 1) }, { excerpt: "" }, { start: -1 }]) {
+      expect(answer({ ...source, ...wrong }).success).toBe(false);
+    }
+    const many = Array.from({ length: MAX_DISCARDED_SOURCES + 1 }, () => source);
+    expect(answer(...many).success).toBe(false);
+    expect(answer(...many.slice(1)).success).toBe(true);
   });
 
   it("builds paths and refuses missing parameters", () => {

@@ -1,5 +1,5 @@
 import type { AgentPrompt, EvidenceMappingInput } from "../agents/contracts.js";
-import { UNTRUSTED_CONTENT_RULES, wrapNote, wrapUntrusted } from "./untrusted.js";
+import { UNTRUSTED_CONTENT_RULES, wrapNote, wrapRequirements, wrapUntrusted } from "./untrusted.js";
 
 const SYSTEM = `You compare one candidate's documents with a job's requirements and suggest evidence for a recruiter to review. You describe what the documents show, not what the candidate can do. A person approves or rejects every suggestion.
 
@@ -36,12 +36,12 @@ export const evidenceMappingPrompt = (input: EvidenceMappingInput): AgentPrompt 
   return {
     system: SYSTEM,
     prompt: `Requirements:
-${JSON.stringify(input.requirements, null, 1)}
+${wrapRequirements(input.requirements)}
 
 Current approved evidence:
 ${JSON.stringify(input.currentEvidence, null, 1)}
 
-The id on each tag below is its sourceId.
+The requirements above are never a source. The id on each tag below is its sourceId.
 ${sources.join("\n\n")}
 
 Suggest the evidence changes that these documents support.${input.notes.length > 0 ? NOTES : ""}`,

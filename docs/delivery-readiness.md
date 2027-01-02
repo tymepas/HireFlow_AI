@@ -7,7 +7,8 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Step | State | Owner |
 | --- | --- | --- |
 | Sign in | Ready | Garvit |
-| Create a job and analyze its description | **Not on GitHub.** `npm run demo:job` adds the synthetic job instead | Abhijit |
+| Create a job | Built and tested locally, not yet tried on a Supabase project | Abhijit |
+| Analyze its description | Built in mock mode and tested locally, not yet tried on a Supabase project. Approving the result is built and tested locally, but **needs the fourth migration**, so until then the demo still needs `npm run demo:job` for a `READY` job | Abhijit |
 | Upload and read resumes | Ready | Garvit |
 | Map evidence, then approve or reject it | Ready | Garvit |
 | Ask about the candidate pool | Ready | Garvit |
@@ -15,11 +16,12 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Turn notes into suggested evidence | Ready in mock mode | Garvit |
 | Evaluation report | Ready | Garvit |
 | Audit history screen | Ready | Garvit |
-| Application shell and design | Open as #2, connected to sign-in. It needs [an update from `main`](team-handoff.md#updating-2) | Abhijit |
+| Application shell and design | Open as #2. Connected to sign-in and up to date with `main` on `feature/abhijit-job-management`, not yet on `main` | Abhijit |
+| Recruiter dashboard | Built, tested locally only | Abhijit |
 
 ### If time runs out
 
-The steps marked ready already tell a complete story, from resumes and sourced evidence to interviews and a report. If job analysis is not finished, use the synthetic job, and say in the submission that it is planned rather than built.
+The steps marked ready already tell a complete story, from resumes and sourced evidence to interviews and a report. If requirement approval is not finished, use the synthetic job for the steps after the analysis, and say in the submission that approval is planned rather than built.
 
 ## Checklist
 
@@ -28,8 +30,8 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 - [x] Ownership of the missing parts confirmed
 - [x] #1, #3, #4 and #5 reviewed and merged
 - [x] Review findings H1 (paging) and H2 (database verification) on #1, confirmed fixed by Abhijit
-- [ ] M1 (migration history) and N1 (missing `NODE_ENV`), fixed in #6, which waits for review. **Both are needed before production**
-- [ ] #6 and then #2 merged, as described in [team-handoff.md](team-handoff.md#merge-sequence)
+- [x] M1 (migration history) and N1 (missing `NODE_ENV`), fixed in #6, which is merged. **Both are needed before production**
+- [ ] The application shell (#2) and job management merged. See [team-handoff.md](team-handoff.md#merge-sequence)
 - [ ] The [acceptance test](acceptance-test.md) passed on `main`, from a clean `npm ci`
 
 ### Production environment
@@ -37,7 +39,7 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 Owned by Abhijit.
 
 - [ ] A separate Supabase project, set up with [deployment.md](deployment.md): sign-ups off, ES256 keys, Data API off, private `documents` bucket
-- [ ] All three migrations applied to it, **after approval**
+- [ ] All four migrations applied to it, **after approval**
 - [ ] `npm run supabase:check` shows no `FAIL` on it, and the dashboard shows that the Data API is off
 - [ ] `DATABASE_CA_CERT` set for the API, and wherever the migrations are run
 - [x] `AI_MODE` stays on `mock`, so no Anthropic key is needed. The last live run missed one of the [evaluation targets](ai-evaluation.md#what-counts-as-good-enough)

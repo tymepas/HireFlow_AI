@@ -129,11 +129,18 @@ beforeAll(async () => {
   }
   expect((await map(chitra)).proposals).toHaveLength(3);
 
+  // Uploading needs a requirement. Without it, these ledgers are as they were before that rule.
+  const temporary = [
+    { workspaceId: workspace, jobId: secondJob },
+    { workspaceId: otherWorkspace, jobId: foreignJob },
+  ].map((ids) => ({ ...ids, position: 0, label: "x", description: "x", category: "OTHER" as const, importance: "REQUIRED" as const, sourceExcerpt: "x" }));
+  await prisma.jobRequirement.createMany({ data: temporary });
   const zoe = await upload("zoe.txt", "Zoe Otherjob\nSkills\nSecond job TypeScript", secondJob);
   await process(zoe);
   const theirs = await as(testUsers.outsider, otherWorkspace);
   const foreign = await upload("f.txt", "Farah Foreign\nSkills\nForeign TypeScript", foreignJob, theirs);
   await process(foreign, theirs);
+  await prisma.jobRequirement.deleteMany({ where: { jobId: { in: [secondJob, foreignJob] } } });
 }, 90_000);
 
 beforeEach(() => {

@@ -316,6 +316,10 @@ describe("uploads", () => {
     const second = await database.prisma.job.create({
       data: { ...jobFixture, id: fixtureIds.ledger, title: "Another job" },
     });
+    const { id: _id, ...requirement } = requirementFixtures[0] ?? {};
+    await database.prisma.jobRequirement.create({
+      data: { ...(requirement as (typeof requirementFixtures)[number]), id: fixtureIds.session, jobId: second.id },
+    });
     const [result] = results((await upload([asha], { jobId: second.id })).body);
     expect(result).toMatchObject({ outcome: "ACCEPTED", candidate: { id } });
     expect(await database.prisma.evidenceLedger.count()).toBe(2);

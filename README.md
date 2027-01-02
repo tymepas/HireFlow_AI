@@ -20,10 +20,11 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live: safe but more cautious than expected, with a partial pass |
 | Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
 | Candidate pool questions | Working in demo mode, where keywords are matched, and tested on Supabase. Unsupported questions are refused. Live interpretation is untested |
-| Candidate and evidence screens | Working. To be placed inside the application shell |
-| Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
+| Candidate and evidence screens | Working, inside the application shell |
+| Creating, listing and reading jobs | Working. Creating is not yet tried on a Supabase project. Only `npm run demo:job` adds a job with requirements for now |
 | Interview questions, notes, follow-ups, reports and audit history | Built, in mock mode |
-| Creating and analyzing jobs | Not built. Their endpoints return `501` |
+| Analyzing jobs | Working in demo mode, tested locally only. Live analysis is untested. Approving the requirements is built, but needs a migration that is not applied yet, so the job stays a draft until then |
+| Recruiter dashboard | Built, tested locally only. Shows what waits for the recruiter, upcoming interviews and recent activity |
 | Production deployment | Not started |
 
 ## Run it locally
@@ -38,7 +39,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. The page should show "API connected". The API runs at <http://localhost:4000/api/v1/health>.
+Open <http://localhost:3000>. Without a Supabase project, the page says that sign-in is not set up. With one, it opens sign-in, or the dashboard if you are signed in. The API runs at <http://localhost:4000/api/v1/health>.
 
 No environment file is needed for this. To sign in, [connect a Supabase project](docs/supabase-setup.md) first. To change other settings, copy the placeholders and edit the copies:
 
@@ -134,11 +135,10 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 
 ## Next
 
-1. **Abhijit:** review and merge sign-in, then put the application shell behind it.
-2. **Abhijit:** job creation and the JD Analyzer, following the [requirements contract](docs/job-requirements-contract.md).
+1. **Abhijit:** requirement approval, following the [requirements contract](docs/job-requirements-contract.md).
+2. **Abhijit:** the recruiter dashboard.
 3. **Garvit:** the live AI evaluation, once approved.
-4. **Garvit:** interviews, notes to evidence, reports and audit history.
-5. **Together:** deployment and the demo.
+4. **Together:** deployment and the demo.
 
 ## Documentation
 

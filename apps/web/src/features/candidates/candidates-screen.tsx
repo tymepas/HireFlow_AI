@@ -1,6 +1,6 @@
 "use client";
 
-import { endpoints, type Candidate, type CandidateStatus } from "@hireflow/shared";
+import { endpoints, type Candidate, type CandidateStatus, type Job } from "@hireflow/shared";
 import Link from "next/link";
 import { useCallback, useId, useState } from "react";
 import { LoadError, LoadingNote } from "@/components/load-state";
@@ -28,7 +28,11 @@ export function CandidatesScreen() {
   if (jobs.status === "loading") return <LoadingNote>Loading jobs…</LoadingNote>;
   if (jobs.status === "error") return <LoadError message={jobs.message} onRetry={jobs.reload} />;
   const options = jobs.data.items;
-  const job = options.find(({ id }) => id === chosenJobId) ?? options[0];
+  // Only a READY job takes resumes, so one of those comes first.
+  const job =
+    options.find(({ id }) => id === chosenJobId) ??
+    options.find(({ status }) => status === "READY") ??
+    options[0];
   if (!job) {
     return (
       <div className="space-y-1 rounded-lg border bg-card p-6 text-sm">
@@ -59,12 +63,34 @@ export function CandidatesScreen() {
           ))}
         </select>
       </div>
-      <JobCandidates key={job.id} jobId={job.id} />
+      <JobCandidates key={job.id} job={job} />
     </div>
   );
 }
 
-function JobCandidates({ jobId }: { jobId: string }) {
+/** Why a job takes no resumes. The API refuses them too. */
+function NoUploads({ job }: { job: Job }) {
+  return (
+    <div className="space-y-1 rounded-lg border bg-card p-6 text-sm">
+      {job.status === "ARCHIVED" ? (
+        <p className="font-medium">This job is archived, so resumes cannot be added to it</p>
+      ) : (
+        <>
+          <p className="font-medium">Approve this job&apos;s requirements before adding resumes</p>
+          <p className="text-muted-foreground">
+            Resumes are compared with approved requirements only.{" "}
+            <Link href={`/jobs/${job.id}`} className="font-medium text-accent-foreground hover:underline">
+              Review the requirements
+            </Link>
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function JobCandidates({ job }: { job: Job }) {
+  const jobId = job.id;
   const { api } = useAuth();
   const candidates = useApiData(
     useCallback(
@@ -74,7 +100,11 @@ function JobCandidates({ jobId }: { jobId: string }) {
   );
   return (
     <>
-      <ResumeUpload jobId={jobId} onChange={candidates.reload} />
+      {job.status === "READY" ? (
+        <ResumeUpload jobId={jobId} onChange={candidates.reload} />
+      ) : (
+        <NoUploads job={job} />
+      )}
       {candidates.status === "loading" && <LoadingNote>Loading candidates…</LoadingNote>}
       {candidates.status === "error" && (
         <LoadError message={candidates.message} onRetry={candidates.reload} />

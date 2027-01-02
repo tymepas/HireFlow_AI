@@ -15,9 +15,11 @@ import { useAuth } from "@/features/auth";
 import { formatDateTime } from "@/lib/format";
 import { errorMessage, useApiData } from "@/lib/use-api-data";
 
-const ACTION: Record<AuditAction, string> = {
+export const ACTION: Record<AuditAction, string> = {
   JOB_CREATED: "Created a job",
   JOB_ANALYZED: "Analyzed a job description",
+  JOB_ANALYSIS_FAILED: "Could not analyze a job description",
+  JOB_REQUIREMENTS_APPROVED: "Approved a job's requirements",
   DOCUMENT_UPLOADED: "Uploaded a document",
   CANDIDATE_CREATED: "Added a candidate",
   CANDIDATE_UPDATED: "Updated a candidate",
@@ -44,12 +46,12 @@ const ENTITY: Record<AuditEntityType, string> = {
   EVALUATION_REPORT: "Reports",
 };
 /** Pages that exist for a record. It may have been deleted since, and the page then says so. */
-const PAGE: Partial<Record<AuditEntityType, { path: string; label: string }>> = {
+export const PAGE: Partial<Record<AuditEntityType, { path: string; label: string }>> = {
   CANDIDATE: { path: "/candidates", label: "Open candidate" },
   INTERVIEW_SESSION: { path: "/interviews", label: "Open interview" },
   EVALUATION_REPORT: { path: "/reports", label: "Open report" },
 };
-const agentName = (name: string | null) =>
+export const agentName = (name: string | null) =>
   name ? `${name[0]?.toUpperCase()}${name.slice(1).replaceAll("-", " ")} agent` : "System";
 
 export function AuditScreen() {

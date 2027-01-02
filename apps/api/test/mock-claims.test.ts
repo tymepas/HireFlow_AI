@@ -397,5 +397,6 @@ describe("long resumes", () => {
       evidenceFor("Go services", text);
       expect(performance.now() - startedAt, unit).toBeLessThan(5_000);
     }
-  });
+    // Longer than all seven limits above together, so that they decide, and not Vitest's 5 seconds for the whole test.
+  }, 40_000);
 });

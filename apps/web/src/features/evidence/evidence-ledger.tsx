@@ -92,7 +92,11 @@ function LedgerView({ loaded, onReload }: { loaded: Loaded; onReload: () => void
     <section aria-labelledby="ledger-title" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
-          <h2 id="ledger-title" className="text-lg font-semibold tracking-tight">
+          <h2
+            id="ledger-title"
+            tabIndex={-1}
+            className="scroll-mt-20 text-lg font-semibold tracking-tight outline-none lg:scroll-mt-8"
+          >
             Evidence ledger
           </h2>
           <ul className="flex flex-wrap gap-x-5 gap-y-1">

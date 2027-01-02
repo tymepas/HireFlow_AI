@@ -60,8 +60,8 @@ If the token is refused, `api` renews the session once and retries. If that fail
 Mount every endpoint with `mount` in `routes/index.ts`. It applies the access that the contract asks for, then validates the input:
 
 ```ts
-mount(endpoints.createJob, ({ workspaceId, user, body, requestId }) =>
-  createJob(prisma, { workspaceId, createdBy: user.id, ...body, requestId }),
+mount(endpoints.createJob, ({ workspaceId, user, requestId, body }) =>
+  jobs.createJob(prisma, { workspaceId, userId: user.id, requestId }, body),
 );
 ```
 

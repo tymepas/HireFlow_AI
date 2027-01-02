@@ -12,8 +12,7 @@ import {
   type CandidateWithDetail,
 } from "../repositories/candidate.repository.js";
 import { ensureLedger } from "../repositories/evidence.repository.js";
-import { findJobWithRequirements, type JobWithRequirements } from "../repositories/job.repository.js";
-import { AppError } from "../utils/errors.js";
+import { assertTakesEvidence, findJobWithRequirements, lockJobForLedger } from "../repositories/job.repository.js";
 import { toCandidate } from "./candidate.service.js";
 import { documentPath, type DocumentStorage } from "./document-storage.service.js";
 import { withIsoDates } from "./mapping.js";
@@ -40,13 +39,13 @@ export async function uploadResumes(
   files: UploadedFile[],
   signal: AbortSignal,
 ): Promise<ResumeUploadResponse> {
-  const job = await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId);
-  if (!job) throw new AppError("NOT_FOUND", "Job not found");
+  // Only to refuse early. Reading files takes a while, so each save checks the job again.
+  assertTakesEvidence(await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId));
 
   const results: Result[] = [];
   for (const file of files) {
     signal.throwIfAborted();
-    results.push(await acceptFile(dependencies, context, job, file, signal));
+    results.push(await acceptFile(dependencies, context, jobId, file, signal));
   }
   return { results };
 }
@@ -54,7 +53,7 @@ export async function uploadResumes(
 async function acceptFile(
   { prisma, storage, logger }: Dependencies,
   context: AuditContext,
-  job: JobWithRequirements,
+  jobId: string,
   file: UploadedFile,
   signal: AbortSignal,
 ): Promise<Result> {
@@ -83,7 +82,7 @@ async function acceptFile(
   const known = await findCandidateByResume(prisma, workspaceId, sha256);
   // The last moment at which nothing has been written yet.
   signal.throwIfAborted();
-  if (known) return (await addToJob(prisma, context, job, known, fileName)) ?? reject("DUPLICATE");
+  if (known) return (await addToJob(prisma, context, jobId, known, fileName)) ?? reject("DUPLICATE");
 
   const candidateId = randomUUID();
   const documentId = randomUUID();
@@ -137,7 +136,7 @@ async function acceptFile(
       await createLedger(
         tx,
         context,
-        job,
+        jobId,
         candidateId,
         {
           action: "CANDIDATE_CREATED",
@@ -171,33 +170,44 @@ async function acceptFile(
 async function addToJob(
   prisma: PrismaClient,
   context: AuditContext,
-  job: JobWithRequirements,
+  jobId: string,
   candidate: CandidateWithDetail,
   fileName: string,
 ): Promise<Result | null> {
-  if (candidate.ledgers.some((ledger) => ledger.jobId === job.id)) return null;
-  await prisma.$transaction((tx) => createLedger(tx, context, job, candidate.id));
-  return accepted(candidate, fileName);
+  // Only to answer early. Another request can add the ledger after the candidate was read.
+  if (candidate.ledgers.some((ledger) => ledger.jobId === jobId)) return null;
+  const created = await prisma.$transaction((tx) => createLedger(tx, context, jobId, candidate.id));
+  return created ? accepted(candidate, fileName) : null;
 }
 
+/**
+ * False when the ledger was there already, which is then not recorded again. Throws when the
+ * job no longer takes resumes, so that the caller's transaction saves nothing.
+ */
 async function createLedger(
   tx: Parameters<typeof ensureLedger>[0],
   context: AuditContext,
-  job: JobWithRequirements,
+  jobId: string,
   candidateId: string,
   ...earlierEvents: NewAuditEvent[]
-) {
-  const { ledgerId } = await ensureLedger(
+): Promise<boolean> {
+  const requirementIds = await lockJobForLedger(tx, context.workspaceId, jobId);
+  const { ledgerId, created } = await ensureLedger(
     tx,
-    { workspaceId: context.workspaceId, jobId: job.id, candidateId },
-    job.requirements.map((requirement) => requirement.id),
+    { workspaceId: context.workspaceId, jobId, candidateId },
+    requirementIds,
   );
-  await recordAudit(tx, context, ...earlierEvents, {
-    action: "LEDGER_CREATED",
-    entityType: "EVIDENCE_LEDGER",
-    entityId: ledgerId,
-    summary: "Evidence ledger created with every requirement missing",
-  });
+  const events = [...earlierEvents];
+  if (created) {
+    events.push({
+      action: "LEDGER_CREATED",
+      entityType: "EVIDENCE_LEDGER",
+      entityId: ledgerId,
+      summary: "Evidence ledger created with every requirement missing",
+    });
+  }
+  if (events.length > 0) await recordAudit(tx, context, ...events);
+  return created;
 }
 
 function accepted(candidate: CandidateWithDetail, fileName: string): Result {

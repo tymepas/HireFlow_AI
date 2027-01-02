@@ -1,5 +1,5 @@
 import type { AgentPrompt, InterviewIntelligenceInput } from "../agents/contracts.js";
-import { UNTRUSTED_CONTENT_RULES, wrapNote, wrapUntrusted } from "./untrusted.js";
+import { UNTRUSTED_CONTENT_RULES, wrapNote, wrapRequirements, wrapUntrusted } from "./untrusted.js";
 
 const SYSTEM = `You write interview questions that help a recruiter find out what is still unknown about one candidate. A person decides which questions to ask. You do not judge the candidate.
 
@@ -24,7 +24,7 @@ export const interviewIntelligencePrompt = (input: InterviewIntelligenceInput): 
 count: ${input.count}
 
 Requirements:
-${JSON.stringify(input.requirements, null, 1)}
+${wrapRequirements(input.requirements)}
 
 Current approved evidence:
 ${JSON.stringify(input.currentEvidence, null, 1)}
