@@ -8,6 +8,9 @@ import {
   type ResumeUploadResponse,
 } from "@hireflow/shared";
 import { fixtureIds, jobFixture, requirementFixtures } from "@hireflow/shared/fixtures";
+import { createServer, type Server } from "node:http";
+import { connect, type AddressInfo } from "node:net";
+import nodeProcess from "node:process";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { evaluationCases } from "../evaluation/cases.js";
@@ -317,6 +320,86 @@ describe("uploads", () => {
   });
 });
 
+/** Sent byte by byte, because an HTTP client would not send a broken request. */
+describe("malformed uploads", () => {
+  let server: Server;
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => void uncaught.push(error);
+  beforeAll(async () => {
+    nodeProcess.on("uncaughtException", onUncaught);
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  });
+  afterAll(async () => {
+    nodeProcess.off("uncaughtException", onUncaught);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const part = (name: string, content: string, field = "files") =>
+    `--XX\r\nContent-Disposition: form-data; name="${field}"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\n${content}`;
+  const ashaText = new TextDecoder().decode(asha.bytes);
+  const complete = `${part("asha.txt", ashaText)}\r\n--XX--\r\n`;
+
+  /** Returns the whole response, or "" when the client left without waiting for it. */
+  const send = async (body: string, { declared = Buffer.byteLength(body), leave = false } = {}) => {
+    const headers = Object.entries({
+      ...(await as()),
+      Host: "localhost",
+      Connection: "close",
+      "Content-Type": "multipart/form-data; boundary=XX",
+      "Content-Length": String(declared),
+    }).map(([name, value]) => `${name}: ${value}\r\n`);
+    return new Promise<string>((resolve, reject) => {
+      let response = "";
+      const socket = connect((server.address() as AddressInfo).port, "127.0.0.1", () => {
+        socket.write(
+          `POST ${buildPath(endpoints.uploadResumes, { jobId: job })} HTTP/1.1\r\n${headers.join("")}\r\n${body}`,
+        );
+        if (leave) setTimeout(() => socket.destroy(), 200);
+      });
+      socket.on("data", (chunk) => (response += chunk.toString()));
+      socket.on("close", () => resolve(response));
+      socket.on("error", reject);
+    });
+  };
+  /** Nothing was saved, nothing escaped, and the next upload works. */
+  const expectUnharmed = async () => {
+    expect(uncaught).toEqual([]);
+    expect(await database.prisma.candidate.count()).toBe(0);
+    expect(await database.prisma.auditEvent.count()).toBe(0);
+    expect(supabase.files.size).toBe(0);
+    expect(await send(complete)).toContain('"outcome":"ACCEPTED"');
+  };
+
+  it.each([
+    ["ends inside a file", part("asha.txt", ashaText.slice(0, 100))],
+    ["ends inside a file of another field", part("a.txt", "abc", "other")],
+    ["has one whole file and one that is cut short", `${part("asha.txt", ashaText)}\r\n${part("b.txt", "abc")}`],
+    ["has a whole file but no end", `${part("asha.txt", ashaText)}\r\n--XX`],
+    ["ends inside the headers of a file", '--XX\r\nContent-Disposition: form-data; na'],
+    ["has no parts", "hello"],
+  ])("refuses a request that %s", async (_name, body) => {
+    const response = await send(body);
+    expect(response).toMatch(/^HTTP\/1\.1 400 /);
+    expect(response).toContain('"code":"VALIDATION_ERROR"');
+    await expectUnharmed();
+  });
+
+  it("survives a client that disconnects during a file", async () => {
+    await send(part("asha.txt", ashaText), { declared: 50_000, leave: true });
+    await expectUnharmed();
+  });
+
+  it("survives many broken uploads at once", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => send(part(`${i}.txt`, "abc"))),
+    );
+    expect(responses.every((response) => response.startsWith("HTTP/1.1 400 "))).toBe(true);
+    await expectUnharmed();
+  });
+});
+
 describe("access", () => {
   it("keeps strangers and other workspaces out of every step", async () => {
     const candidateId = await addCandidate(asha);
@@ -375,6 +458,39 @@ describe("processing", () => {
 
     const retried = await process(candidateId);
     expect(retried.body.candidate).toMatchObject({ status: "READY", displayName: "Asha Example" });
+  });
+
+  it("reads a long resume in every format, and maps it", async () => {
+    const duty = (i: number) =>
+      `Designed TypeScript API number ${i} for the payments platform, and ran it on Kubernetes in production for several internal teams.`;
+    const summary = Array.from({ length: 25 }, (_, i) => duty(i)).join(" ");
+    const roles = [2021, 2017, 2013].flatMap((year, role) => [
+      `Backend Engineer, Example Company ${role} (Jan ${year} - Dec ${year + 3})`,
+      ...Array.from({ length: 45 }, (_, i) => `- ${duty(role * 100 + i)}`),
+    ]);
+    const lines = ["Asha Example", "asha@example.com", "Summary", summary, "Experience", ...roles, "Skills", "PostgreSQL, Docker"];
+    const pages = Array.from({ length: Math.ceil(lines.length / 40) }, (_, i) => lines.slice(i * 40, i * 40 + 40));
+    for (const file of [
+      { name: "long.txt", bytes: new TextEncoder().encode(lines.join("\n")) },
+      { name: "long.docx", bytes: buildDocx(lines) },
+      { name: "long.pdf", bytes: buildPdf(pages) },
+    ]) {
+      const candidateId = await addCandidate(file);
+      const processed = await process(candidateId);
+      expect([file.name, processed.status]).toEqual([file.name, 200]);
+      const { candidate } = processed.body as CandidateDetail;
+      expect(candidate).toMatchObject({ status: "READY", displayName: "Asha Example" });
+      expect(candidate.profile?.experience).toHaveLength(3);
+      for (const role of candidate.profile?.experience ?? []) {
+        expect(role.summary?.length).toBeGreaterThan(3_900);
+      }
+      expect(candidate.profile?.skills.map((skill) => skill.name)).toEqual([
+        "TypeScript", "PostgreSQL", "Docker", "Kubernetes",
+      ]);
+      const mapped = (await map(candidateId)).body as MapEvidenceResponse;
+      expect(mapped.discarded).toBe(0);
+      expect(mapped.proposals.length).toBeGreaterThan(2);
+    }
   });
 
   it("runs once when it is requested twice, and returns a finished candidate as it is", async () => {
