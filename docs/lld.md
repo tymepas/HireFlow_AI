@@ -13,6 +13,7 @@ apps/api/src
   middleware/       Request ID, logging, validation, errors
   ai/               Provider interface, Anthropic provider and mocks
   documents/        File checks, text extraction and finding quotes
+  queries/          Pool questions: refusals, search plan and word matching
   agents/           Input and output contract for each agent
   prompts/          Shared prompt rules and untrusted-text wrapper
   orchestration/    Runs one agent with validation and logging
@@ -26,6 +27,7 @@ apps/web/src
   features/auth/    Sign-in, session and page protection. Import from its index
   features/candidates/  Upload, candidate list and profile
   features/evidence/    Ledger, suggestions, sources and history
+  features/queries/     Questions about the candidate pool
   lib/api-client.ts Typed client built on the shared contracts
   styles/tokens.css Design tokens. Abhijit owns this file
 packages/shared/src

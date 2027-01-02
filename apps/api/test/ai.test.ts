@@ -37,6 +37,7 @@ const source = { id: "00000005-0000-4000-8000-000000000001", text: resumeText };
 const mockInputs: Record<AgentName, unknown> = {
   "jd-analyzer": {},
   "interview-intelligence": {},
+  "candidate-query": { question: "Who mentions TypeScript?" },
   "resume-intelligence": { document: source },
   "evidence-mapping": {
     requirements: requirementFixtures,
@@ -47,10 +48,14 @@ const mockInputs: Record<AgentName, unknown> = {
 };
 
 describe("agent contracts", () => {
-  it("cover the four agents, and say which ones have a prompt", () => {
+  it("cover every agent, and say which ones have a prompt", () => {
     expect(agentContracts.map((agent) => agent.name)).toEqual([...AGENT_NAMES]);
     const ready = agentContracts.filter((agent) => agent.buildPrompt !== null);
-    expect(ready.map((agent) => agent.name)).toEqual(["resume-intelligence", "evidence-mapping"]);
+    expect(ready.map((agent) => agent.name)).toEqual([
+      "resume-intelligence",
+      "evidence-mapping",
+      "candidate-query",
+    ]);
   });
 
   it.each(agentContracts.map((agent) => [agent.name, agent] as const))(

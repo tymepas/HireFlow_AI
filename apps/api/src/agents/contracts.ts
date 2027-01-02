@@ -9,8 +9,10 @@ import {
 } from "@hireflow/shared";
 import { z } from "zod";
 import type { AgentName } from "../ai/provider.js";
+import { candidateQueryPrompt } from "../prompts/candidate-query.js";
 import { evidenceMappingPrompt } from "../prompts/evidence-mapping.js";
 import { resumeIntelligencePrompt } from "../prompts/resume-intelligence.js";
+import { CandidateQueryPlanSchema } from "../queries/plan.js";
 
 export interface AgentPrompt {
   system: string;
@@ -181,9 +183,19 @@ export const interviewIntelligenceAgent = defineAgent({
   buildPrompt: null,
 });
 
+export const candidateQueryAgent = defineAgent({
+  name: "candidate-query",
+  owner: "garvit",
+  purpose: "Turn a recruiter's question into a search. It never writes the answer",
+  input: z.strictObject({ question: boundedText(300) }),
+  output: CandidateQueryPlanSchema,
+  buildPrompt: candidateQueryPrompt,
+});
+
 export const agentContracts = [
   jdAnalyzerAgent,
   resumeIntelligenceAgent,
   evidenceMappingAgent,
   interviewIntelligenceAgent,
+  candidateQueryAgent,
 ] as const;

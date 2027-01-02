@@ -12,7 +12,8 @@ export interface AuditContext {
 export interface NewAuditEvent {
   action: AuditAction;
   entityType: AuditEntityType;
-  entityId: string;
+  /** Null when the action is not about one record. */
+  entityId: string | null;
   summary: string;
   /** Set when an agent, not the user, produced the result. */
   agent?: AgentName;

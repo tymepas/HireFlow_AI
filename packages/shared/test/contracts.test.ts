@@ -34,6 +34,7 @@ describe("endpoint contracts", () => {
       "getEvidenceProposal",
       "approveEvidenceProposal",
       "rejectEvidenceProposal",
+      "queryCandidates",
     ]);
   });
 

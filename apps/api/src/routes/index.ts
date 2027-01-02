@@ -2,6 +2,7 @@ import { endpoints, type EndpointContract } from "@hireflow/shared";
 import { Router } from "express";
 import type { Logger } from "pino";
 import type { Env } from "../schemas/env.js";
+import { queryCandidates } from "../services/candidate-query.service.js";
 import * as candidates from "../services/candidate.service.js";
 import { getCurrentUser } from "../services/current-user.service.js";
 import * as evidence from "../services/evidence-mapping.service.js";
@@ -72,6 +73,10 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
     );
     mount(endpoints.getEvidenceHistory, ({ workspaceId, params }) =>
       evidence.getEvidenceHistory(prisma, workspaceId, params.evidenceItemId),
+    );
+
+    mount(endpoints.queryCandidates, ({ workspaceId, user, requestId, body }) =>
+      queryCandidates(backend, { workspaceId, userId: user.id, requestId }, body),
     );
 
     mount(endpoints.listEvidenceProposals, ({ workspaceId, query }) =>

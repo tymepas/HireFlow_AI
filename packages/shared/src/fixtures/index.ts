@@ -599,16 +599,37 @@ export const reportFixture: EvaluationReport = {
 };
 
 export const candidateQueryFixture: CandidateQueryResponse = {
-  answer: "One candidate has approved evidence of TypeScript API experience.",
+  outcome: "ANSWERED",
+  answer: "1 candidate matches TypeScript.",
   matches: [
     {
       candidateId: fixtureIds.candidate,
       displayName: "Asha Example",
-      explanation: "The resume describes building and maintaining TypeScript APIs.",
-      sources: [fromResume("Experience", "Built and maintained TypeScript APIs serving 40 internal teams.")],
+      findings: [
+        {
+          basis: "APPROVED_LEDGER",
+          requirement: {
+            id: fixtureIds.requirements.typescript,
+            label: "TypeScript APIs",
+            jobId: fixtureIds.job,
+            jobTitle: jobFixture.title,
+          },
+          state: "supported",
+          hasConflict: false,
+          text: "The resume describes building and maintaining TypeScript APIs.",
+          sources: [
+            fromResume(
+              "Experience",
+              "Built and maintained TypeScript APIs serving 40 internal teams.",
+            ),
+          ],
+        },
+      ],
     },
   ],
-  limitations: ["Only processed resumes were searched."],
+  limitations: ["No mention does not mean that a candidate lacks the ability."],
+  suggestedQuestions: ["Which evidence items have conflicts?"],
+  interpretedBy: "RULES",
 };
 
 export const auditEventFixtures: AuditEvent[] = [

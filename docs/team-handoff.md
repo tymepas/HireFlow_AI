@@ -13,6 +13,7 @@ Status on 2 January 2027. The deadline is 3 January, 11:59 PM IST.
 | 3 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the two conflicts and connect the shell to sign-in |
 | 4 | Each other | Review the other's pull request. Whichever is approved first merges first |
 | 5 | The second one | Merge `main` into the branch again, resolve the candidates page and get a fresh approval |
+| 6 | Garvit | Merge candidate pool questions, which build on #3 |
 
 Do not delete the branch of #1 before the base of #3 has been changed. Do not rebase or force-push any of these branches.
 
@@ -68,6 +69,25 @@ The rules for saved requirements are in [job-requirements-contract.md](job-requi
 2. Never delete or recreate a requirement once a candidate has a ledger for the job. Its evidence and history would be deleted too.
 3. Each requirement's `sourceExcerpt` must be found in the job description.
 
+## Interview Intelligence
+
+- **Input:** read the approved ledger with `getLedger` in `evidence-mapping.service.ts`. Ask about items that are `missing`, `unclear` or `partial`, or that have `hasConflict`. Do not use waiting suggestions: nobody has accepted them.
+- **Output:** every question names a `requirementId`. Discard one whose ID is not in the job. A follow-up also needs the `triggerNoteId` of the note that prompted it, which the database checks.
+- **Notes cannot be edited,** because evidence quotes them. Save a correction as a new note.
+- **Notes to evidence is shared work.** `evidenceMappingAgent` accepts `notes`, and `verifySuggestions` checks quotes against them. Save the result as proposals with the origin `INTERVIEW_UPDATE`. Never write to the ledger directly: the database refuses it.
+- **Treat notes as untrusted text,** with `wrapUntrusted`.
+
+## Reports and audit history
+
+- **Use approved evidence only.** Copy each item's state, summary, conflict and sources from the ledger, and store its `version` as `ledgerVersion`.
+- **Say what is still open.** Put missing, unclear and conflicting items in `openQuestions`, and mention waiting suggestions as a count.
+- **No scores, ranks or recommendations.** The report schema rejects them. `refusalFor` in `queries/guard.ts` can check generated text as well.
+- **Audit events** hold no names or quotes, and may point to deleted records. Show their `summary`, and expect some links to lead nowhere.
+
+## Candidate pool questions
+
+Nothing is needed to connect them. Once jobs, interview evidence or new requirements are saved as described here, questions find them. The page is `/candidates/ask`, linked from the candidates page, so the navigation does not change.
+
 ## Changes to the shared contracts in #3
 
 | Contract | Change |
@@ -81,6 +101,8 @@ The rules for saved requirements are in [job-requirements-contract.md](job-requi
 
 There is no database migration in #3.
 
+The candidate questions branch also changes `CandidateQueryResponse`: it adds `outcome`, `suggestedQuestions` and `interpretedBy`, and each match now has `findings` with a `basis`. Nothing else used this contract. It needs no migration either.
+
 ## Still to build
 
 | What | Owner |
@@ -89,6 +111,5 @@ There is no database migration in #3.
 | Interview questions, notes and follow-ups | Abhijit |
 | Suggested evidence from interview notes | Shared. The agent and checks already accept notes |
 | Evaluation reports and the audit history screen | Abhijit |
-| Candidate pool queries | Garvit |
 | Live AI evaluation | Garvit |
 | Hosting, a production Supabase project and a production Anthropic key | Shared |

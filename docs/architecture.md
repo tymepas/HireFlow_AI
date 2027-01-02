@@ -82,6 +82,21 @@ Upload, reading and mapping are separate requests. A slow or failed model call n
 
 Quotes are never taken from the model. The API finds them in the stored text and saves the document's own words, with the page for a PDF, or the section and paragraph or line for other formats. A suggestion with any quote that cannot be found is discarded.
 
+## Candidate pool questions
+
+```mermaid
+flowchart LR
+  Q[Question] --> G{"Ranking, hiring decision<br/>or personal characteristic?"}
+  G -->|yes| D[Declined, with alternatives]
+  G -->|no| I["Turned into a search:<br/>a kind, topics and states"]
+  I --> L["Read-only lookup in<br/>resumes and approved evidence"]
+  L --> A["Answer built by code,<br/>with sources and limits"]
+```
+
+A model never answers a question and never sees a candidate. In live mode it would only turn the question into a small, validated search plan, which has no field for SQL, names, claims or sources. In mock mode, keyword rules do this. Every word of an answer comes from fixed text or from stored, source-backed evidence.
+
+The refusals are patterns that run before any model. They will miss some wordings. The second safeguard is the response itself: it has no place for a score or a recommendation, and matches are always alphabetical.
+
 ## AI design
 
 | Agent | Input | Output | Owner |
@@ -93,7 +108,9 @@ Quotes are never taken from the model. The API finds them in the stored text and
 
 Each agent is one model call with a strict Zod output schema. TypeScript controls the order of steps. There is no agent framework.
 
-Resume Intelligence and Evidence Mapping have prompts, and mocks that apply word rules to the real input. The other two are contracts with fixed mock output. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
+A small helper, `candidate-query`, interprets pool questions. It is not counted among the four, because it never handles evidence.
+
+Resume Intelligence, Evidence Mapping and the question helper have prompts, and mocks that apply word rules to the real input. The question prompt has not been tried on the live model. The other two are contracts with fixed mock output. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
 
 `ANTHROPIC_MODEL` has no default. Pick a current model and check it with a small live test before relying on it. Models differ in which request options they accept.
 

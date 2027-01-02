@@ -5,6 +5,8 @@ export const AGENT_NAMES = [
   "resume-intelligence",
   "evidence-mapping",
   "interview-intelligence",
+  /** A helper, not one of the four evidence agents: it only interprets questions. */
+  "candidate-query",
 ] as const;
 export type AgentName = (typeof AGENT_NAMES)[number];
 
