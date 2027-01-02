@@ -27,7 +27,9 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
     const { prisma } = backend;
     mount(endpoints.getCurrentUser, ({ user }) => getCurrentUser(prisma, user));
 
-    // Reads only. Creating and analyzing jobs belongs to the job feature.
+    mount(endpoints.createJob, ({ workspaceId, user, requestId, body }) =>
+      jobs.createJob(prisma, { workspaceId, userId: user.id, requestId }, body),
+    );
     mount(endpoints.listJobs, ({ workspaceId, query }) => jobs.listJobs(prisma, workspaceId, query));
     mount(endpoints.getJob, ({ workspaceId, params }) =>
       jobs.getJob(prisma, workspaceId, params.jobId),

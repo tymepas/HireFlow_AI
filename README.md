@@ -21,8 +21,8 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
 | Candidate pool questions | Working in demo mode, where keywords are matched, and tested on Supabase. Unsupported questions are refused. Live interpretation is untested |
 | Candidate and evidence screens | Working. To be placed inside the application shell |
-| Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
-| Creating and analyzing jobs, interviews, reports, audit history screen | Not built. Their endpoints return `501` |
+| Creating, listing and reading jobs | Working. Creating is not yet tried on a Supabase project. Only `npm run demo:job` adds a job with requirements for now |
+| Analyzing jobs, interviews, reports, audit history screen | Not built. Their endpoints return `501` |
 | Production deployment | Not started |
 
 ## Run it locally

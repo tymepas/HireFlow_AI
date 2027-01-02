@@ -2,7 +2,7 @@
 
 The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoints.ts). It defines every path, schema, status code and owner, and both apps import it. This page is a summary.
 
-**Seventeen of 30 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
+**Eighteen of 30 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
 
 ## Conventions
 
@@ -20,7 +20,7 @@ The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoin
 | --- | --- | --- | --- | --- | --- |
 | `getHealth` | `GET /health` | Report that the API process is running | 200 | Shared | **Yes** |
 | `getCurrentUser` | `GET /me` | Get the signed-in user and their workspaces | 200 | Shared | **Yes** |
-| `createJob` | `POST /jobs` | Create a job from a pasted description | 201 | Abhijit | No |
+| `createJob` | `POST /jobs` | Create a job from a pasted description | 201 | Abhijit | **Yes** |
 | `listJobs` | `GET /jobs` | List jobs, newest first | 200 | Abhijit | **Yes** |
 | `getJob` | `GET /jobs/:jobId` | Get a job with its requirements | 200 | Abhijit | **Yes** |
 | `analyzeJob` | `POST /jobs/:jobId/analyze` | Extract requirements. CONFLICT once evidence has been mapped against them | 200 | Abhijit | No |
@@ -109,6 +109,12 @@ Both developers depend on these. They are defined in `evidence.ts`, `source.ts` 
 Approve and reject take `{ "explanation": "..." }`, or an empty object. There is no reviewer field: sending one is a validation error, because the reviewer is the signed-in user.
 
 Approve returns the proposal, the updated item and the new `ledgerVersion`. Reject returns the proposal. Use `isProposalStale(proposal, item)` to warn before the recruiter clicks approve.
+
+## Creating a job
+
+`createJob` takes a `title` (up to 200 characters), a `description` (up to 50,000), and an optional `department` and `location` (up to 120 each, null when left out). Text is trimmed. An empty or blank `department` or `location` is refused with `400 VALIDATION_ERROR`: leave the field out or send `null` instead. A title or description that is empty or made only of zero-width characters, and a NUL character in any field, are validation errors.
+
+The response is the job itself, with the status `DRAFT` and no requirements. There is no workspace or status field: sending one is a validation error. Two identical requests create two jobs, so check the list before repeating one that got no answer.
 
 ## Resume upload
 

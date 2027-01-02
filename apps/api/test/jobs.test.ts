@@ -1,0 +1,323 @@
+import { buildPath, endpoints, JobSchema } from "@hireflow/shared";
+import { fixtureIds } from "@hireflow/shared/fixtures";
+import request from "supertest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { PrismaClient } from "../src/generated/prisma/client.js";
+import { testApp, testBackend } from "./helpers.js";
+import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
+import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
+import { testUsers } from "./support/users.js";
+
+/** Creating jobs over HTTP, from the access token to the database rows. */
+let supabase: FakeSupabase;
+let database: TestDatabase;
+let app: ReturnType<typeof testApp>["app"];
+let logs: string[];
+
+beforeAll(async () => {
+  [supabase, database] = await Promise.all([
+    startFakeSupabase(Object.values(testUsers)),
+    startTestDatabase(),
+  ]);
+  ({ app, logs } = testApp({ backend: testBackend(database.prisma, supabase.url) }));
+}, 60_000);
+
+beforeEach(async () => {
+  logs.length = 0;
+  await database.db.exec("TRUNCATE workspaces CASCADE");
+  await seedFixtures(database.prisma);
+});
+
+afterAll(async () => {
+  await Promise.all([supabase?.stop(), database?.stop()]);
+});
+
+const { workspace, otherWorkspace } = fixtureIds;
+const valid = {
+  title: "Platform Engineer Zephyr",
+  department: "Infrastructure",
+  location: "Pune",
+  description: "Run the Quokka clusters.\nWrite runbooks.",
+};
+
+type User = { id: string; email: string };
+const headers = async (user: User = testUsers.recruiter, workspaceId: string = workspace) => ({
+  Authorization: `Bearer ${await supabase.signToken({ sub: user.id, email: user.email })}`,
+  "x-workspace-id": workspaceId,
+});
+const create = async (body: object, auth?: Record<string, string>) =>
+  request(app)
+    .post(buildPath(endpoints.createJob))
+    .set(auth ?? (await headers()))
+    .send(body);
+const getJob = async (jobId: string, auth?: Record<string, string>) =>
+  request(app)
+    .get(buildPath(endpoints.getJob, { jobId }))
+    .set(auth ?? (await headers()));
+const listIds = async (auth?: Record<string, string>) => {
+  const res = await request(app)
+    .get(buildPath(endpoints.listJobs))
+    .set(auth ?? (await headers()));
+  expect(res.status).toBe(200);
+  return (res.body.items as { id: string }[]).map(({ id }) => id);
+};
+
+/** Everything that creating a job may change, in every workspace. */
+const snapshot = async () => ({
+  jobs: await database.prisma.job.findMany({ orderBy: { id: "asc" } }),
+  audit: await database.prisma.auditEvent.findMany({ orderBy: { id: "asc" } }),
+});
+
+describe("creating a job", () => {
+  it("returns the saved job itself, as a draft", async () => {
+    const res = await create(valid);
+    expect(res.status).toBe(201);
+    const job = JobSchema.strict().parse(res.body);
+    expect(job).toMatchObject({ ...valid, workspaceId: workspace, status: "DRAFT" });
+
+    const row = await database.prisma.job.findUniqueOrThrow({
+      where: { id: job.id },
+      include: { requirements: true },
+    });
+    expect(row).toMatchObject({ ...valid, workspaceId: workspace, status: "DRAFT" });
+    expect(row.requirements).toEqual([]);
+  });
+
+  it("trims every field and keeps line breaks inside the description", async () => {
+    const res = await create({
+      title: "  Platform Engineer ",
+      department: "\tInfrastructure ",
+      location: " Pune\n",
+      description: "\n\n First line\n\n  Second line \n",
+    });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      title: "Platform Engineer",
+      department: "Infrastructure",
+      location: "Pune",
+      description: "First line\n\n  Second line",
+    });
+  });
+
+  it.each([
+    ["left out", {}],
+    ["null", { department: null, location: null }],
+  ])("saves null when department and location are %s", async (_name, optional) => {
+    const { title, description } = valid;
+    const res = await create({ title, description, ...optional });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ department: null, location: null });
+    const row = await database.prisma.job.findUniqueOrThrow({ where: { id: res.body.id } });
+    expect(row).toMatchObject({ department: null, location: null });
+  });
+
+  it("accepts text at each limit", async () => {
+    const res = await create({
+      title: "t".repeat(200),
+      department: "d".repeat(120),
+      location: "l".repeat(120),
+      description: "é".repeat(50_000),
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.description).toHaveLength(50_000);
+  });
+
+  it("keeps zero-width characters inside visible text", async () => {
+    // Some scripts and emoji need them.
+    const description = "Join the \u{1F469}\u200D\u{1F4BB} team";
+    const res = await create({ ...valid, description });
+    expect(res.status).toBe(201);
+    expect(res.body.description).toBe(description);
+  });
+
+  it("checks long runs of invisible characters quickly", async () => {
+    const description = `\u200B${"\uFEFF\u200D ".repeat(16_000)}a`;
+    const startedAt = performance.now();
+    expect((await create({ ...valid, description })).status).toBe(201);
+    expect(performance.now() - startedAt).toBeLessThan(2_000);
+  });
+
+  it("shows the job in the list and on its own", async () => {
+    const { body: job } = await create(valid);
+    expect(await listIds()).toContain(job.id);
+    const detail = await getJob(job.id);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toEqual({ job, requirements: [] });
+  });
+
+  it("allows two identical jobs", async () => {
+    const [first, second] = [await create(valid), await create(valid)];
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(first.body.id).not.toBe(second.body.id);
+    expect(await listIds()).toEqual(expect.arrayContaining([first.body.id, second.body.id]));
+    expect(await database.prisma.auditEvent.count()).toBe(2);
+  });
+});
+
+describe("the audit event", () => {
+  it("records once who created which job, in which request", async () => {
+    const res = await create(valid, { ...(await headers()), "x-request-id": "create-job-request" });
+    const events = await database.prisma.auditEvent.findMany();
+    expect(events).toEqual([
+      {
+        id: expect.any(String),
+        workspaceId: workspace,
+        actorType: "RECRUITER",
+        actorId: testUsers.recruiter.id,
+        actorName: null,
+        action: "JOB_CREATED",
+        entityType: "JOB",
+        entityId: res.body.id,
+        summary: "Job created from a pasted description",
+        requestId: "create-job-request",
+        createdAt: expect.any(Date),
+      },
+    ]);
+  });
+
+  it("holds none of the job's text, and neither do the logs", async () => {
+    expect((await create(valid)).status).toBe(201);
+    const written = JSON.stringify(await database.prisma.auditEvent.findMany()) + logs.join("");
+    expect(written).toContain("JOB_CREATED");
+    for (const secret of ["Zephyr", "Infrastructure", "Pune", "Quokka", "runbooks"]) {
+      expect(written).not.toContain(secret);
+    }
+  });
+
+  it("takes the job with it when it cannot be saved", async () => {
+    const before = await snapshot();
+    let inserted = 0;
+    // The real database, where only saving the audit event fails.
+    const prisma = database.prisma.$extends({
+      query: {
+        auditEvent: {
+          createMany: async () => {
+            throw new Error(`Could not save ${valid.title}`);
+          },
+        },
+        job: {
+          create: async ({ args, query }) => {
+            const job = await query(args);
+            inserted += 1;
+            return job;
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    const failing = testApp({ backend: testBackend(prisma, supabase.url) });
+
+    const res = await request(failing.app)
+      .post(buildPath(endpoints.createJob))
+      .set(await headers())
+      .send(valid);
+    expect([res.status, res.body.error.code]).toEqual([500, "INTERNAL_ERROR"]);
+    // The job had been inserted, so it was rolled back and not merely skipped.
+    expect(inserted).toBe(1);
+    expect(await snapshot()).toEqual(before);
+    expect(JSON.stringify(res.body) + failing.logs.join("")).not.toContain("Zephyr");
+  });
+});
+
+describe("invalid requests", () => {
+  const { description: _description, ...withoutDescription } = valid;
+  const { title: _title, ...withoutTitle } = valid;
+  const cases: [string, object, string][] = [
+    ["no title", withoutTitle, "body.title"],
+    ["a blank title", { ...valid, title: " \n " }, "body.title"],
+    ["a zero-width title", { ...valid, title: "\u200B\u200B" }, "body.title"],
+    [
+      "a title of zero-width characters and spaces",
+      { ...valid, title: " \u200B \u200C\n\u200D\u2060\uFEFF " },
+      "body.title",
+    ],
+    ["a title that is too long", { ...valid, title: "a".repeat(201) }, "body.title"],
+    ["a NUL in the title", { ...valid, title: "a\0b" }, "body.title"],
+    ["an empty department", { ...valid, department: "" }, "body.department"],
+    ["a department that is too long", { ...valid, department: "a".repeat(121) }, "body.department"],
+    ["a NUL in the department", { ...valid, department: "a\0b" }, "body.department"],
+    ["a location that is too long", { ...valid, location: "a".repeat(121) }, "body.location"],
+    ["a NUL in the location", { ...valid, location: "a\0b" }, "body.location"],
+    ["no description", withoutDescription, "body.description"],
+    ["a null description", { ...valid, description: null }, "body.description"],
+    ["a description that is not text", { ...valid, description: 42 }, "body.description"],
+    ["an empty description", { ...valid, description: "" }, "body.description"],
+    ["a blank description", { ...valid, description: " \n\t\u00A0 " }, "body.description"],
+    ["a zero-width description", { ...valid, description: "\u200B\u200B" }, "body.description"],
+    [
+      "a description of zero-width characters and spaces",
+      { ...valid, description: " \u200B \u200C\n\u200D\u2060\uFEFF " },
+      "body.description",
+    ],
+    [
+      "a description that is too long",
+      { ...valid, description: "a".repeat(50_001) },
+      "body.description",
+    ],
+    ["a NUL in the description", { ...valid, description: "a\0b" }, "body.description"],
+    ["a workspace ID", { ...valid, workspaceId: workspace }, "body"],
+    ["another workspace's ID", { ...valid, workspaceId: otherWorkspace }, "body"],
+    ["a status", { ...valid, status: "READY" }, "body"],
+    ["an ID", { ...valid, id: fixtureIds.job }, "body"],
+    ["a creator", { ...valid, createdBy: testUsers.outsider.id }, "body"],
+  ];
+
+  it.each(cases)("refuses %s and saves nothing", async (_name, body, path) => {
+    const before = await snapshot();
+    const res = await create(body);
+    expect([res.status, res.body.error.code]).toEqual([400, "VALIDATION_ERROR"]);
+    // One problem, named once.
+    expect(res.body.error.details).toEqual([{ path, message: expect.stringMatching(/\S/) }]);
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe("access", () => {
+  it("refuses everyone who is not a member, and saves nothing", async () => {
+    const before = await snapshot();
+    const { Authorization } = await headers();
+    const expired = await supabase.signToken({ sub: testUsers.recruiter.id }, { expiresIn: "-1m" });
+    const attempts: [Record<string, string>, number, string][] = [
+      [{ "x-workspace-id": workspace }, 401, "UNAUTHENTICATED"],
+      [
+        { "x-workspace-id": workspace, Authorization: `Bearer ${expired}` },
+        401,
+        "UNAUTHENTICATED",
+      ],
+      [{ Authorization }, 400, "WORKSPACE_REQUIRED"],
+      [{ Authorization, "x-workspace-id": "not-a-uuid" }, 400, "WORKSPACE_REQUIRED"],
+      [await headers(testUsers.outsider), 403, "FORBIDDEN"],
+      [await headers(testUsers.newcomer), 403, "FORBIDDEN"],
+      [await headers(testUsers.recruiter, otherWorkspace), 403, "FORBIDDEN"],
+      // A workspace that does not exist.
+      [await headers(testUsers.recruiter, fixtureIds.job), 403, "FORBIDDEN"],
+    ];
+    for (const [auth, status, code] of attempts) {
+      const res = await create(valid, auth);
+      expect([res.status, res.body.error.code]).toEqual([status, code]);
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("checks access before it looks at the body", async () => {
+    const res = await create({ workspaceId: workspace }, await headers(testUsers.outsider));
+    expect([res.status, res.body.error.code]).toEqual([403, "FORBIDDEN"]);
+  });
+
+  it("keeps each workspace's jobs to itself", async () => {
+    const outsider = await headers(testUsers.outsider, otherWorkspace);
+    const ours = await create(valid);
+    const theirs = await create(valid, outsider);
+    expect([ours.status, theirs.status]).toEqual([201, 201]);
+    expect(theirs.body.workspaceId).toBe(otherWorkspace);
+
+    expect(await listIds(outsider)).toEqual([theirs.body.id]);
+    expect(await listIds()).not.toContain(theirs.body.id);
+    expect((await getJob(ours.body.id, outsider)).status).toBe(404);
+    expect((await getJob(theirs.body.id)).status).toBe(404);
+
+    const event = await database.prisma.auditEvent.findFirstOrThrow({
+      where: { entityId: theirs.body.id },
+    });
+    expect(event).toMatchObject({ workspaceId: otherWorkspace, actorId: testUsers.outsider.id });
+  });
+});

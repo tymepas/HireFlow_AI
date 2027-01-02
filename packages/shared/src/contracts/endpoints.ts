@@ -33,11 +33,20 @@ export const HealthResponseSchema = z.object({
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
+/** PostgreSQL cannot store a NUL character in text, so refuse it before it gets there. */
+const jobText = (max: number) =>
+  boundedText(max).refine((text) => !text.includes("\0"), "Remove the NUL character (U+0000)");
+
+/** Trimming keeps zero-width characters, so text made only of them still looks empty. */
+const VISIBLE = /[^\s\u200B-\u200D\u2060]/;
+// Empty text is already reported by boundedText.
+const looksFilledIn = (text: string) => text === "" || VISIBLE.test(text);
+
 export const CreateJobRequestSchema = z.strictObject({
-  title: boundedText(200),
-  department: boundedText(120).nullable().default(null),
-  location: boundedText(120).nullable().default(null),
-  description: boundedText(50_000),
+  title: jobText(200).refine(looksFilledIn, "Enter a title with visible text"),
+  department: jobText(120).nullable().default(null),
+  location: jobText(120).nullable().default(null),
+  description: jobText(50_000).refine(looksFilledIn, "Enter a description with visible text"),
 });
 export type CreateJobRequest = z.infer<typeof CreateJobRequestSchema>;
 
@@ -297,7 +306,7 @@ export const endpoints = {
 
   createJob: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/jobs",
     summary: "Create a job from a pasted description",

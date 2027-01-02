@@ -7,7 +7,8 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Step | State | Owner |
 | --- | --- | --- |
 | Sign in | Ready | Garvit |
-| Create a job and analyze its description | **Not on GitHub.** `npm run demo:job` adds the synthetic job instead | Abhijit, to be confirmed |
+| Create a job | Built and tested locally, not yet tried on a Supabase project | Abhijit |
+| Analyze its description | **Not built.** `npm run demo:job` adds the synthetic job with its requirements instead | Abhijit, to be confirmed |
 | Upload and read resumes | Ready | Garvit |
 | Map evidence, then approve or reject it | Ready | Garvit |
 | Ask about the candidate pool | Ready | Garvit |

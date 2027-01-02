@@ -1,6 +1,16 @@
-import type { PrismaClient } from "../generated/prisma/client.js";
+import type { CreateJobRequest } from "@hireflow/shared";
+import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 
-/** Reads only. Creating and analyzing jobs belongs to the job feature. */
+/** Adds a job that has not been analyzed yet, in the caller's transaction. */
+export const insertJob = (
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  { title, department, location, description }: CreateJobRequest,
+) =>
+  tx.job.create({
+    data: { workspaceId, title, department, location, description, status: "DRAFT" },
+  });
+
 export const findJobs = (
   prisma: PrismaClient,
   workspaceId: string,

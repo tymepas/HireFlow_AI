@@ -1,8 +1,37 @@
-import { JobRequirementSchema, JobSchema, type JobDetail } from "@hireflow/shared";
+import {
+  JobRequirementSchema,
+  JobSchema,
+  type CreateJobRequest,
+  type Job,
+  type JobDetail,
+} from "@hireflow/shared";
 import type { PrismaClient } from "../generated/prisma/client.js";
-import { findJobs, findJobWithRequirements } from "../repositories/job.repository.js";
+import { recordAudit, type AuditContext } from "../repositories/audit.repository.js";
+import { findJobs, findJobWithRequirements, insertJob } from "../repositories/job.repository.js";
 import { AppError } from "../utils/errors.js";
 import { toPage, withIsoDates } from "./mapping.js";
+
+/**
+ * Saves a job and its audit event together or not at all. Two jobs may be identical,
+ * because one description can be used for several openings.
+ */
+export async function createJob(
+  prisma: PrismaClient,
+  context: AuditContext,
+  input: CreateJobRequest,
+): Promise<Job> {
+  const row = await prisma.$transaction(async (tx) => {
+    const job = await insertJob(tx, context.workspaceId, input);
+    await recordAudit(tx, context, {
+      action: "JOB_CREATED",
+      entityType: "JOB",
+      entityId: job.id,
+      summary: "Job created from a pasted description",
+    });
+    return job;
+  });
+  return JobSchema.parse(withIsoDates(row));
+}
 
 export async function listJobs(
   prisma: PrismaClient,

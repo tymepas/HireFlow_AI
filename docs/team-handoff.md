@@ -68,7 +68,7 @@ When #3 and the shell are both in `main`, simplify `RequireWorkspace` as describ
 
 ## Jobs and the JD Analyzer
 
-`GET /jobs` and `GET /jobs/:jobId` are implemented in #3, because the candidate screens need them. **Please do not write them again:** extend `job.service.ts` and `job.repository.ts`. Creating and analyzing jobs is still Abhijit's.
+`GET /jobs` and `GET /jobs/:jobId` are implemented in #3, because the candidate screens need them. **Please do not write them again:** extend `job.service.ts` and `job.repository.ts`. `POST /jobs` is not part of #3: Abhijit's job management work (`feature/abhijit-job-management`) adds it to the same two files. Analyzing jobs is still Abhijit's.
 
 The rules for saved requirements are in [job-requirements-contract.md](job-requirements-contract.md). The three that matter most:
 

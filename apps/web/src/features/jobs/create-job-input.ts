@@ -33,10 +33,14 @@ export function checkJob(
   for (const issue of result.error.issues) {
     const field = JOB_FIELDS.find((name) => name === issue.path[0]);
     if (!field) continue;
-    errors[field] ??=
-      issue.code === "too_big"
-        ? `${LABEL[field]} must be ${formatCount(Number(issue.maximum))} characters or fewer.`
-        : `Enter a ${LABEL[field].toLowerCase()}.`;
+    if (issue.code === "too_big") {
+      errors[field] ??= `${LABEL[field]} must be ${formatCount(Number(issue.maximum))} characters or fewer.`;
+    } else if (values[field].includes("\0")) {
+      // The field looks filled in, so asking for text would be confusing.
+      errors[field] ??= `${LABEL[field]} contains an unsupported hidden character. Remove it and try again.`;
+    } else {
+      errors[field] ??= `Enter a ${LABEL[field].toLowerCase()}.`;
+    }
   }
   return { ok: false, errors };
 }

@@ -2,7 +2,7 @@
 
 **This is a plan.** Steps 2 to 6 and step 10 work in demo mode. Steps 1 and 7 to 9 are not built yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
 
-Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until jobs can be created in the app. Never use a real resume.
+Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until jobs can be analyzed in the app. Never use a real resume.
 
 | Step | Show | Point to make |
 | --- | --- | --- |

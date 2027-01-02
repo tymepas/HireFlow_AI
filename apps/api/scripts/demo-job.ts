@@ -7,7 +7,8 @@ import { connectToNamedProject } from "./target.js";
  *
  *   npm run demo:job <project-ref> <workspace-slug>
  *
- * A stand-in until jobs can be created in the app. Running it again does nothing.
+ * Jobs can be created in the app, but not analyzed yet, so they have no requirements.
+ * This is a stand-in until they can be. Running it again does nothing.
  */
 const [project, slug] = process.argv.slice(2);
 const prisma = connectToNamedProject(project);

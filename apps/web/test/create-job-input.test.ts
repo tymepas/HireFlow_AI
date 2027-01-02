@@ -31,7 +31,7 @@ describe("checkJob", () => {
     });
   });
 
-  it.each(["", "  \n "])("requires a title and a description, not %j", (blank) => {
+  it.each(["", "  \n ", "\u200B\u200D \u2060"])("requires a title and a description, not %j", (blank) => {
     expect(errors({ title: blank, description: blank })).toEqual({
       title: "Enter a job title.",
       description: "Enter a job description.",
@@ -46,6 +46,18 @@ describe("checkJob", () => {
   ] as const)("limits %s to %i characters", (field, max, message) => {
     expect(errors({ [field]: "a".repeat(max) })).toEqual({});
     expect(errors({ [field]: "a".repeat(max + 1) })).toEqual({ [field]: message });
+  });
+
+  it.each([
+    ["title", "Job title"],
+    ["department", "Department"],
+    ["location", "Location"],
+    ["description", "Job description"],
+  ] as const)("explains a NUL character in the %s", (field, label) => {
+    const message = `${label} contains an unsupported hidden character. Remove it and try again.`;
+    for (const text of ["Back\0end", "\0", " \0 "]) {
+      expect(errors({ [field]: text })).toEqual({ [field]: message });
+    }
   });
 
   it("counts towards the same description limit as the API", () => {

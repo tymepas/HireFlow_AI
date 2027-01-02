@@ -20,6 +20,7 @@ describe("endpoint contracts", () => {
     expect(implemented).toEqual([
       "getHealth",
       "getCurrentUser",
+      "createJob",
       "listJobs",
       "getJob",
       "uploadResumes",

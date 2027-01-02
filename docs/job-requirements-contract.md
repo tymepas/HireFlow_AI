@@ -7,7 +7,7 @@ For Abhijit's job feature and JD Analyzer. Evidence mapping already reads jobs f
 | Endpoint | State |
 | --- | --- |
 | `GET /jobs`, `GET /jobs/:jobId` | **Done.** Garvit added these reads because the candidate screens need them. They are in `job.service.ts` and `job.repository.ts`, and are yours to extend |
-| `POST /jobs` | Yours |
+| `POST /jobs` | **Done.** Saves a `DRAFT` job without requirements |
 | `POST /jobs/:jobId/analyze` | Yours |
 
 ## Rules for the saved data

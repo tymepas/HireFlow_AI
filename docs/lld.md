@@ -116,11 +116,13 @@ To generate SQL without a database, `prisma migrate diff` still needs some `DATA
 ## Adding an endpoint
 
 1. Check its contract in `packages/shared/src/contracts/endpoints.ts`. Agree any change with the other developer.
-2. Write a service function that takes `prisma`, the `workspaceId` and the input.
+2. Write a service function that takes `prisma`, the `workspaceId` and the input. One that changes data takes an `AuditContext` instead of the `workspaceId`, and calls `recordAudit` in the same transaction.
 3. Mount it in `routes/index.ts`. This checks the token, membership and input, and replaces the `501` response:
 
    ```ts
-   mount(endpoints.createJob, ({ workspaceId, body }) => createJob(prisma, workspaceId, body));
+   mount(endpoints.createJob, ({ workspaceId, user, requestId, body }) =>
+     jobs.createJob(prisma, { workspaceId, userId: user.id, requestId }, body),
+   );
    ```
 
 4. Set the contract's `status` to `"implemented"`, and update the contract test that lists implemented endpoints.
