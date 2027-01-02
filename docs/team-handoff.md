@@ -4,26 +4,65 @@ Status on 2 January 2027. The deadline is 3 January, 11:59 PM IST.
 
 ## Merge sequence
 
-`main` needs a pull request, one approval from the other developer, a passing `verify` check, resolved conversations and an up-to-date branch. Only merge commits are allowed. A new commit cancels an approval.
+**Order: #1, #3, #4, #5, then #2.** #3, #4 and #5 each contain the one before. #2 comes last so that Abhijit resolves its five conflicts once, and so that a late #2 does not hold up a working product on `main`.
+
+The rules on `main`, for everyone and without exceptions: a pull request, one approval from the other developer, a passing `verify` check, resolved conversations and an up-to-date branch. Only merge commits are allowed.
+
+**A new commit cancels an approval.** Update the branch first, and ask for the approval after that.
 
 | Step | Who | What |
 | --- | --- | --- |
-| 1 | Abhijit | Review and approve [#1](https://github.com/tymepas/HireFlow_AI/pull/1), sign-in. Garvit merges it into `main` |
-| 2 | Garvit | Change the base of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) from the #1 branch to `main`, and mark it ready |
-| 3 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the two conflicts and connect the shell to sign-in |
-| 4 | Each other | Abhijit reviews #3 and Garvit reviews #2. Whichever is approved first merges first |
-| 5 | The second one | Merge `main` into the branch again, resolve `candidates/page.tsx` and get a fresh approval |
-| 6 | Garvit | Change the base of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) from the #3 branch to `main`, mark it ready and get Abhijit's approval |
-| 7 | Garvit | Do the same for the interview branch, `feature/garvit-interview-studio`, after #4 |
+| 1 | Abhijit | Review and approve [#1](https://github.com/tymepas/HireFlow_AI/pull/1). It is up to date already |
+| 2 | Garvit | `gh pr merge 1 --merge` |
+| 3 | Garvit | Update [#3](https://github.com/tymepas/HireFlow_AI/pull/3) with the commands below |
+| 4 | Abhijit, then Garvit | Approve #3. Merge it with `gh pr merge 3 --merge` |
+| 5 | Both | The same for [#4](https://github.com/tymepas/HireFlow_AI/pull/4), from `feature/garvit-candidate-queries` |
+| 6 | Both | The same for [#5](https://github.com/tymepas/HireFlow_AI/pull/5), from `feature/garvit-interview-studio` |
+| 7 | Garvit | Run the [acceptance test](acceptance-test.md) on `main`. It can be deployed from here on |
+| 8 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the [conflicts](#conflicts) and [connect the shell](#connecting-the-shell-to-sign-in-in-2). Run `npm run test:e2e` and `npm run test:e2e:auth`, because CI does not |
+| 9 | Garvit, then Abhijit | Approve #2, then merge it with a merge commit |
 
-```text
-main <- #1 sign-in <- #3 resumes and evidence <- #4 candidate questions <- interviews and reports
-main <- #2 application shell
+To update #3 after #1 is merged. Change the base first, because the push is what starts CI:
+
+```powershell
+gh pr edit 3 --base main
 ```
 
-#3 contains everything in #1, and #4 contains everything in #3. Merge them in that order, with merge commits. Squashing would make the later ones conflict.
+```powershell
+git switch feature/garvit-resume-evidence
+```
 
-**Keep each parent branch until the next pull request has moved to `main`:** the #1 branch until #3 has moved, and the #3 branch until #4 has moved. Deleting one early can close the pull request that targets it. Do not rebase or force-push any of these branches.
+```powershell
+git pull --ff-only
+```
+
+```powershell
+git fetch origin
+```
+
+```powershell
+git merge origin/main
+```
+
+```powershell
+git push
+```
+
+```powershell
+gh pr checks 3 --watch
+```
+
+```powershell
+gh pr ready 3
+```
+
+There should be no conflicts, because `main` then holds only what the branch already contains. If there is one, stop and find out why.
+
+- Never squash, rebase or force-push these branches. The later ones would conflict.
+- Keep every branch until all five are merged. Deleting a parent early can close the pull request that targets it.
+- If `main` moves while a pull request waits, update it and ask for the approval again.
+
+**If there is time for only one review:** #5 contains all of #1, #3 and #4. Change its base to `main`, mark it ready, and get one approval for everything. The history stays the same, but it is one very large review. Close #3 and #4 afterwards with a note if GitHub leaves them open.
 
 ## Answers to the questions on #2
 
@@ -33,7 +72,7 @@ main <- #2 application shell
 
 ## Conflicts
 
-All were resolved in a temporary merge, and the browser tests passed inside the shell.
+The first three were resolved in a temporary merge, and the browser tests passed inside the shell. The last row was added with #5 and has not been tried yet.
 
 | File | Between | Resolution |
 | --- | --- | --- |

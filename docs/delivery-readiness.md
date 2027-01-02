@@ -28,35 +28,24 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 - [x] Ownership of the missing parts confirmed
 - [ ] #1 reviewed and merged
 - [ ] Review findings on #1. H1 (paging) and H2 (database verification) are fixed and wait for re-review. The details of M1 to L5 are requested from Abhijit. **M1 must be resolved before production**
-- [ ] #3, #2, #4 and the interview branch merged in the order in [team-handoff.md](team-handoff.md#merge-sequence)
-- [ ] The whole demo run once on `main`, from a clean `npm ci`
+- [ ] #3, #4, #5 and then #2 merged, as described in [team-handoff.md](team-handoff.md#merge-sequence)
+- [ ] The [acceptance test](acceptance-test.md) passed on `main`, from a clean `npm ci`
 
 ### Production environment
 
-- [ ] A separate Supabase project, set up with [supabase-setup.md](supabase-setup.md): sign-ups off, ES256 keys, Data API off, private `documents` bucket
+- [ ] A separate Supabase project, set up with [deployment.md](deployment.md): sign-ups off, ES256 keys, Data API off, private `documents` bucket
 - [ ] Both migrations applied to it, **after approval**
 - [ ] `DATABASE_CA_CERT` set for the API, and wherever the migrations are run
-- [ ] A dedicated Anthropic key from Abhijit, with a spending limit set in the Anthropic Console
-- [ ] A decision on `AI_MODE`. Stay on `mock` unless the [evaluation targets](ai-evaluation.md#what-counts-as-good-enough) are met. The last run missed one
+- [x] `AI_MODE` stays on `mock`, so no Anthropic key is needed. The last live run missed one of the [evaluation targets](ai-evaluation.md#what-counts-as-good-enough)
 
 ### Deployment
 
-- [ ] API on Render, in the region closest to its database
-- [ ] Web on Vercel, with only the three `NEXT_PUBLIC_` settings
-- [ ] `CORS_ORIGINS` set to the exact Vercel address
-- [ ] `/api/v1/health` checked, then sign-in, one upload and one approval
+The exact settings are in [deployment.md](deployment.md). If it does not work in time, a recorded local demo is the fallback.
 
-Proposed settings, **not yet tried**:
-
-| | Render (API) | Vercel (web) |
-| --- | --- | --- |
-| Root directory | Repository root | `apps/web` |
-| Node.js | 24 | 24 |
-| Build | `npm ci --include=dev && npm run prepare:packages && npm run build -w @hireflow/api` | `cd ../.. && npm run build -w @hireflow/shared && npm run build -w @hireflow/web` |
-| Start | `npm run start -w @hireflow/api` | Automatic |
-| Health check | `/api/v1/health` | |
-
-`--include=dev` matters: with `NODE_ENV=production`, npm would otherwise skip the build tools. If deployment does not work in time, a recorded local demo is the fallback.
+- [ ] API on Render, in the same region as its database
+- [ ] Web on Vercel, with Node.js 24 and only the three `NEXT_PUBLIC_` settings
+- [ ] `CORS_ORIGINS` set to the exact production address from Vercel
+- [ ] The acceptance test passed on the deployed site
 
 ### Controlled demo access
 

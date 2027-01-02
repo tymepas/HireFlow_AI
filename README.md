@@ -146,6 +146,8 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 - [Low-level design](docs/lld.md): code layout, database and how to add a feature
 - [Authentication](docs/auth.md): how to use sign-in in screens and endpoints
 - [Supabase setup](docs/supabase-setup.md): connecting a development project
+- [Production setup](docs/deployment.md): Supabase, Render and Vercel, with every setting
+- [Acceptance test](docs/acceptance-test.md): the complete recruiter flow, checked by hand
 - [API contracts](docs/api-contracts.md): endpoints, errors and shared types
 - [Job requirements contract](docs/job-requirements-contract.md): what evidence mapping needs from the job feature
 - [Team handoff](docs/team-handoff.md): merge sequence, conflicts and who does what next
