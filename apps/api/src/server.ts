@@ -14,10 +14,10 @@ const logger = createLogger(env);
 const backend: Backend | undefined =
   env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && env.DATABASE_URL
     ? {
-        prisma: createPrismaClient(
-          env.DATABASE_URL,
-          env.DATABASE_CA_CERT ? { caCertificate: env.DATABASE_CA_CERT } : {},
-        ),
+        prisma: createPrismaClient(env.DATABASE_URL, {
+          caCertificate: env.DATABASE_CA_CERT,
+          nodeEnv: env.NODE_ENV,
+        }),
         verifyToken: createTokenVerifier(env.SUPABASE_URL),
         storage: createDocumentStorage(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY),
         orchestrator: new Orchestrator(createAiProvider(env), logger),
