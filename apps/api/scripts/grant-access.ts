@@ -24,7 +24,7 @@ if (!userId.success || !workspace.success) {
   process.exit(1);
 }
 
-const { DATABASE_URL, DATABASE_CA_CERT } = loadEnv();
+const { DATABASE_URL, DATABASE_CA_CERT, NODE_ENV } = loadEnv();
 if (!DATABASE_URL) {
   console.error("Set DATABASE_URL in .env first.");
   process.exit(1);
@@ -32,7 +32,8 @@ if (!DATABASE_URL) {
 
 const prisma = createPrismaClient(DATABASE_URL, {
   maxConnections: 1,
-  ...(DATABASE_CA_CERT ? { caCertificate: DATABASE_CA_CERT } : {}),
+  caCertificate: DATABASE_CA_CERT,
+  nodeEnv: NODE_ENV,
 });
 try {
   const { slug, name } = workspace.data;

@@ -233,52 +233,30 @@ describe("reading proposals", () => {
     expect(await count({ jobId: fixtureIds.otherWorkspace })).toBe(0);
   });
 
-  it("does not skip a proposal when the cursor proposal is approved between pages", async () => {
-    const page1 = await list({ limit: "2", reviewStatus: "proposed" });
-    expect(page1.body.items).toHaveLength(2);
-    const cursor = page1.body.nextCursor;
+  it.each(["approve", "reject"] as const)(
+    "neither skips nor repeats an open proposal when the cursor proposal changes: %s",
+    async (action) => {
+      const open = { limit: "2", reviewStatus: "proposed" };
+      const ids = (res: Awaited<ReturnType<typeof list>>): string[] =>
+        res.body.items.map((item: { id: string }) => item.id);
+      const expected = ids(await list({ reviewStatus: "proposed" }));
+      expect(expected).toHaveLength(5);
 
-    await review("approve", cursor);
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const res = await list({ ...open, ...(cursor ? { cursor } : {}) });
+        seen.push(...ids(res));
+        cursor = res.body.nextCursor;
+        if (cursor) expect((await review(action, cursor)).status).toBe(200);
+      } while (cursor);
+      expect(seen).toEqual(expected);
+    },
+  );
 
-    const page2 = await list({ limit: "2", cursor, reviewStatus: "proposed" });
-    const page3Cursor = page2.body.nextCursor;
-    const page3 = page3Cursor
-      ? await list({ limit: "2", cursor: page3Cursor, reviewStatus: "proposed" })
-      : { body: { items: [] } };
-
-    const allIds = [
-      ...page1.body.items.map((p: { id: string }) => p.id),
-      ...page2.body.items.map((p: { id: string }) => p.id),
-      ...page3.body.items.map((p: { id: string }) => p.id),
-    ];
-    expect(new Set(allIds).size).toBe(allIds.length);
-    const proposedIds = [...resumeProposalFixtures, interviewProposalFixture]
-      .filter(({ id }) => id !== cursor)
-      .map(({ id }) => id);
-    expect(allIds.sort()).toEqual(expect.arrayContaining(proposedIds.sort()));
-  });
-
-  it("does not skip a proposal when the cursor proposal is rejected between pages", async () => {
-    const page1 = await list({ limit: "2", reviewStatus: "proposed" });
-    const cursor = page1.body.nextCursor as string;
-    expect(cursor).toBeTruthy();
-
-    await review("reject", cursor);
-
-    const page2 = await list({ limit: "2", cursor, reviewStatus: "proposed" });
-    const remaining = [
-      ...page1.body.items.map((p: { id: string }) => p.id),
-      ...page2.body.items.map((p: { id: string }) => p.id),
-    ];
-    expect(new Set(remaining).size).toBe(remaining.length);
-  });
-
-  it("handles identical proposedAt timestamps without duplicates", async () => {
-    // All fixture resume proposals share T0 ("2027-01-02T09:00:00.000Z"), so
-    // they already have identical proposedAt values. The tie-break is on id.
-    const sameTimestamp = resumeProposalFixtures;
-    expect(new Set(sameTimestamp.map((p) => p.proposedAt)).size).toBe(1);
-
+  it("breaks ties between identical proposedAt values by id", async () => {
+    // The four resume proposals were all made at the same moment.
+    expect(new Set(resumeProposalFixtures.map((proposal) => proposal.proposedAt)).size).toBe(1);
     const seen: string[] = [];
     let cursor: string | null = null;
     do {
@@ -286,9 +264,8 @@ describe("reading proposals", () => {
       seen.push(...res.body.items.map((item: { id: string }) => item.id));
       cursor = res.body.nextCursor;
     } while (cursor);
-    expect(new Set(seen).size).toBe(seen.length);
-    // 4 resume proposals at T0, plus 1 interview proposal at T1
-    expect(seen).toHaveLength(5);
+    const tied = resumeProposalFixtures.map(({ id }) => id).sort().reverse();
+    expect(seen).toEqual([kubernetes, ...tied]);
   });
 
   it("returns an empty page for an unknown cursor", async () => {

@@ -58,7 +58,8 @@ if (bucket) report(!bucket.isPublic, "The bucket is private", "Turn off public a
 
 const prisma = createPrismaClient(DATABASE_URL, {
   maxConnections: 1,
-  ...(DATABASE_CA_CERT ? { caCertificate: DATABASE_CA_CERT } : {}),
+  caCertificate: DATABASE_CA_CERT,
+  nodeEnv: env.NODE_ENV,
 });
 try {
   const tables = await prisma.$queryRaw<{ name: string; secured: boolean }[]>`

@@ -68,7 +68,8 @@ if (signIn.error) throw stop(`Sign-in failed: ${signIn.error.code ?? signIn.erro
 
 const prisma = createPrismaClient(DATABASE_URL, {
   maxConnections: 1,
-  ...(DATABASE_CA_CERT ? { caCertificate: DATABASE_CA_CERT } : {}),
+  caCertificate: DATABASE_CA_CERT,
+  nodeEnv: env.NODE_ENV,
 });
 const failures = await runReviewCheck({
   prisma,

@@ -90,7 +90,7 @@ All four are contracts with fixed mock output today. In live mode the orchestrat
 ## Known limitations
 
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
-- The database connection is always encrypted. In production, `DATABASE_CA_CERT` is required and the server's identity is verified. The application refuses to start if `verify-full` is requested without a certificate.
+- Connections to a remote database are always encrypted, but in development the server's identity is checked only when `DATABASE_CA_CERT` is set. Production always checks it. The API, the scripts and the Prisma CLI share these rules, in `apps/api/src/config/database-connection.ts`.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
 - Passage checks cover the text, not the page or section.
 - Scanned PDFs without a text layer need OCR, which is not planned.
