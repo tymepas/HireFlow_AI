@@ -23,6 +23,7 @@ const REDACTED_KEYS = [
   "displayName",
   "text",
   "passage",
+  "fileName",
   "reviewerExplanation",
   "content",
   "body",

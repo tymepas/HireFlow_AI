@@ -8,6 +8,7 @@ import {
   EvidenceItemSchema,
   EvidenceLedgerSchema,
   EvidenceRevisionSchema,
+  EvidenceStateSchema,
 } from "../schemas/evidence.js";
 import {
   InterviewNoteSchema,
@@ -46,6 +47,27 @@ export const JobDetailSchema = z.object({
 });
 export type JobDetail = z.infer<typeof JobDetailSchema>;
 
+export const ResumeRejectionSchema = z.enum([
+  /** Not a PDF, DOCX or plain text file, or its contents do not match its name. */
+  "UNSUPPORTED_TYPE",
+  "TOO_LARGE",
+  "EMPTY",
+  "CORRUPTED",
+  /** Password-protected, or an old .doc file. */
+  "ENCRYPTED",
+  /** A scan or image without a text layer. */
+  "NO_TEXT",
+  /** More text or pages than a resume should have. */
+  "TOO_LONG",
+  /** This file was already uploaded for this job. */
+  "DUPLICATE",
+  /** The file is fine, but it could not be saved. Try again. */
+  "STORAGE_FAILED",
+  /** The file may be fine, but the server could not read it now. Try again. */
+  "BUSY",
+]);
+export type ResumeRejection = z.infer<typeof ResumeRejectionSchema>;
+
 /** Each file succeeds or fails independently. */
 export const ResumeUploadResponseSchema = z.object({
   results: z.array(
@@ -59,7 +81,7 @@ export const ResumeUploadResponseSchema = z.object({
       z.object({
         outcome: z.literal("REJECTED"),
         fileName: z.string(),
-        reason: z.enum(["UNSUPPORTED_TYPE", "TOO_LARGE", "UNREADABLE", "DUPLICATE"]),
+        reason: ResumeRejectionSchema,
       }),
     ]),
   ),
@@ -68,7 +90,10 @@ export type ResumeUploadResponse = z.infer<typeof ResumeUploadResponseSchema>;
 
 export const CandidateDetailSchema = z.object({
   candidate: CandidateSchema,
+  /** An UPLOADED or FAILED document can be processed, and a READY one is done. */
   documents: z.array(SourceDocumentSchema),
+  /** The jobs this candidate has an evidence ledger for. */
+  jobs: z.array(z.object({ jobId: IdSchema, title: z.string() })),
 });
 export type CandidateDetail = z.infer<typeof CandidateDetailSchema>;
 
@@ -140,7 +165,10 @@ export type ProposalList = z.infer<typeof ProposalListSchema>;
 /** The ledger is returned unchanged: mapping only creates proposals. */
 export const MapEvidenceResponseSchema = z.object({
   ledger: EvidenceLedgerSchema,
+  /** Every open proposal for this ledger, including those from earlier runs. */
   ...ProposalListSchema.shape,
+  /** Suggestions dropped because a quoted passage was not in the documents. */
+  discarded: z.number().int().min(0),
 });
 export type MapEvidenceResponse = z.infer<typeof MapEvidenceResponseSchema>;
 
@@ -148,24 +176,79 @@ export const QuestionListSchema = z.object({ questions: z.array(InterviewQuestio
 export type QuestionList = z.infer<typeof QuestionListSchema>;
 
 export const CandidateQueryRequestSchema = z.strictObject({
-  question: boundedText(1_000),
+  question: boundedText(300),
+  /** Limits the search to candidates and evidence for one job. */
   jobId: IdSchema.nullable().default(null),
 });
 export type CandidateQueryRequest = z.infer<typeof CandidateQueryRequestSchema>;
 
-/** Matches are ordered by display name. The order is not a ranking. */
+/** Where a statement comes from. Show it with every finding. */
+export const FindingBasisSchema = z.enum([
+  /** A person approved this ledger entry. It may be partial, unclear or missing. */
+  "APPROVED_LEDGER",
+  /** The resume says so. Nobody has reviewed it. */
+  "RESUME",
+  /** The resume has not been read, so nothing is known yet. */
+  "NOT_READ",
+]);
+export type FindingBasis = z.infer<typeof FindingBasisSchema>;
+
+export const CandidateFindingSchema = z
+  .strictObject({
+    basis: FindingBasisSchema,
+    /** Set for ledger entries. */
+    requirement: z
+      .strictObject({ id: IdSchema, label: z.string(), jobId: IdSchema, jobTitle: z.string() })
+      .nullable(),
+    state: EvidenceStateSchema.nullable(),
+    hasConflict: z.boolean(),
+    text: boundedText(2_000),
+    sources: z.array(SourcePassageSchema),
+  })
+  .refine(
+    (finding) =>
+      finding.basis === "APPROVED_LEDGER"
+        ? finding.requirement !== null &&
+          finding.state !== null &&
+          (finding.sources.length > 0 || finding.state === "missing" || finding.state === "unclear")
+        : finding.requirement === null &&
+          finding.state === null &&
+          finding.sources.length > 0 === (finding.basis === "RESUME"),
+    { message: "A finding needs the sources and ledger details that its basis calls for" },
+  );
+export type CandidateFinding = z.infer<typeof CandidateFindingSchema>;
+
+export const CandidateQueryOutcomeSchema = z.enum([
+  "ANSWERED",
+  "NO_MATCHES",
+  /** The question could not be turned into a search. */
+  "NOT_UNDERSTOOD",
+  /** It asked for a ranking, a hiring decision or a protected characteristic. */
+  "DECLINED",
+]);
+export type CandidateQueryOutcome = z.infer<typeof CandidateQueryOutcomeSchema>;
+
+/**
+ * Built by the API from stored evidence. No model writes any of this text. The
+ * strict objects have no place for a score, a rank or a recommendation.
+ */
 export const CandidateQueryResponseSchema = z.strictObject({
-  answer: boundedText(5_000),
+  outcome: CandidateQueryOutcomeSchema,
+  answer: boundedText(1_000),
+  /** Alphabetical by name. The order is not a ranking. */
   matches: z.array(
     z.strictObject({
       candidateId: IdSchema,
       displayName: z.string(),
-      explanation: boundedText(2_000),
-      sources: z.array(SourcePassageSchema).min(1),
+      findings: z.array(CandidateFindingSchema).min(1),
     }),
   ),
-  /** What the answer could not cover, for example unprocessed resumes. */
+  /** What the answer does not cover, such as unread resumes or waiting suggestions. */
   limitations: z.array(boundedText(500)),
+  /** Questions that can be answered instead, or next. */
+  suggestedQuestions: z.array(boundedText(300)).max(5),
+  /** Whether simple rules or a live model turned the question into a search. */
+  interpretedBy: z.enum(["RULES", "MODEL"]),
 });
 export type CandidateQueryResponse = z.infer<typeof CandidateQueryResponseSchema>;
 
@@ -227,7 +310,7 @@ export const endpoints = {
   }),
   listJobs: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/jobs",
     summary: "List jobs, newest first",
@@ -239,7 +322,7 @@ export const endpoints = {
   }),
   getJob: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/jobs/:jobId",
     summary: "Get a job with its requirements",
@@ -264,7 +347,7 @@ export const endpoints = {
 
   uploadResumes: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/jobs/:jobId/resumes",
     summary: "Upload resumes as multipart form data in the `files` field",
@@ -277,7 +360,7 @@ export const endpoints = {
   }),
   listCandidates: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/candidates",
     summary: "List candidates, newest first, optionally for one job",
@@ -289,7 +372,7 @@ export const endpoints = {
   }),
   getCandidate: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/candidates/:candidateId",
     summary: "Get a candidate with document metadata",
@@ -313,9 +396,21 @@ export const endpoints = {
     response: CandidateSchema,
     errors: ["NOT_FOUND"],
   }),
+  processCandidate: defineEndpoint({
+    ...none,
+    ...implemented,
+    method: "POST",
+    path: "/candidates/:candidateId/process",
+    summary: "Extract the profile. Safe to repeat. CONFLICT while another run is active",
+    owner: "garvit",
+    successStatus: 200,
+    params: candidateParams,
+    response: CandidateDetailSchema,
+    errors: [...AI_ERRORS, "CONFLICT"],
+  }),
   deleteCandidate: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "DELETE",
     path: "/candidates/:candidateId",
     summary: "Delete a candidate with all documents, evidence and interviews",
@@ -328,7 +423,7 @@ export const endpoints = {
 
   mapEvidence: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/jobs/:jobId/candidates/:candidateId/evidence/map",
     summary: "Propose evidence from resumes. CONFLICT until job and candidate are READY",
@@ -340,7 +435,7 @@ export const endpoints = {
   }),
   getLedger: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/jobs/:jobId/candidates/:candidateId/ledger",
     summary: "Get the approved evidence ledger",
@@ -352,7 +447,7 @@ export const endpoints = {
   }),
   getEvidenceHistory: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/evidence/:evidenceItemId/history",
     summary: "List every revision of an evidence item, oldest first",
@@ -543,7 +638,7 @@ export const endpoints = {
 
   queryCandidates: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/candidate-queries",
     summary: "Answer a question about the candidate pool with cited sources",

@@ -20,10 +20,21 @@ describe("endpoint contracts", () => {
     expect(implemented).toEqual([
       "getHealth",
       "getCurrentUser",
+      "listJobs",
+      "getJob",
+      "uploadResumes",
+      "listCandidates",
+      "getCandidate",
+      "processCandidate",
+      "deleteCandidate",
+      "mapEvidence",
+      "getLedger",
+      "getEvidenceHistory",
       "listEvidenceProposals",
       "getEvidenceProposal",
       "approveEvidenceProposal",
       "rejectEvidenceProposal",
+      "queryCandidates",
     ]);
   });
 

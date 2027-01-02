@@ -22,16 +22,18 @@ sequenceDiagram
 
 Import from `@/features/auth`. Do not read tokens or call Supabase directly.
 
-**Protect a page.** Pages in `app/(app)` are already protected: the layout wraps the application shell in `RequireAuth`. Elsewhere, use it directly. It handles loading, sign-in, expiry, errors and people without a workspace:
+**Protect a page.** `RequireAuth` handles loading, sign-in, expiry, errors and people without a workspace:
 
 ```tsx
 "use client";
 import { RequireAuth } from "@/features/auth";
 
-export default function AccountPage() {
-  return <RequireAuth>{({ user, workspace }) => <Account user={user} workspace={workspace} />}</RequireAuth>;
+export default function DashboardPage() {
+  return <RequireAuth>{({ user, workspace }) => <Dashboard workspace={workspace} />}</RequireAuth>;
 }
 ```
+
+It can also go in a layout, around the whole application shell. Server-rendered pages cannot pass it a function, so they use `<RequireWorkspace>` from the same place.
 
 **Call the API.** `api` adds the token and workspace, and validates the response:
 
@@ -47,9 +49,9 @@ If the token is refused, `api` renews the session once and retries. If that fail
 | `<SignOutButton />` | Ends this browser's session |
 | `useAuth().signOut()` | The same, for your own button or menu. Resolves to an error message or null |
 | `useAuth().state` | `loading`, `not_configured`, `signed_out`, `error` or `signed_in` |
-| `AFTER_SIGN_IN` in `app/sign-in/page.tsx` | Where people land after signing in, unless the link asks for another page |
+| `AFTER_SIGN_IN` in `app/sign-in/page.tsx` | Where people land after signing in. Change it to the dashboard |
 
-`AuthProvider` is already in the root layout, so keep it there. Without Supabase settings, `RequireAuth` shows a notice instead of the page.
+`AuthProvider` is already in the root layout, so keep it there when you build the shell. Without Supabase settings, `RequireAuth` shows a notice. Until the development project exists, build your screens as separate components with fixtures, and wrap them later.
 
 `/account` is a small placeholder. Replace it or move it into the shell.
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CandidateFindingSchema,
+  CandidateQueryResponseSchema,
   CandidateSchema,
   CreateProposalRequestSchema,
   EvaluationReportSchema,
@@ -19,6 +21,7 @@ import {
 import {
   approvedProposalFixture,
   candidateFixture,
+  candidateQueryFixture,
   evidenceHistoryFixture,
   fixtureIds,
   interviewProposalFixture,
@@ -155,6 +158,31 @@ describe("evidence change proposals", () => {
     const [, second] = evidenceHistoryFixture;
     expect(EvidenceRevisionSchema.safeParse({ ...second, approvedBy: null }).success).toBe(false);
     expect(EvidenceRevisionSchema.safeParse({ ...second, proposalId: null }).success).toBe(false);
+  });
+});
+
+describe("candidate query findings", () => {
+  const [match] = candidateQueryFixture.matches;
+  const finding = match?.findings[0];
+  const parse = (change: object) =>
+    CandidateFindingSchema.safeParse({ ...finding, ...change }).success;
+
+  it("need sources for every claim about a candidate", () => {
+    expect(parse({})).toBe(true);
+    expect(parse({ sources: [] })).toBe(false);
+    expect(parse({ sources: [], state: "missing" })).toBe(true);
+  });
+
+  it("cannot pass off a resume claim as an approved ledger entry", () => {
+    expect(parse({ basis: "RESUME" })).toBe(false);
+    expect(parse({ basis: "RESUME", requirement: null, state: null })).toBe(true);
+    expect(parse({ requirement: null })).toBe(false);
+  });
+
+  it.each(["score", "rank", "recommendation"])("have no place for a %s", (field) => {
+    expect(
+      CandidateQueryResponseSchema.safeParse({ ...candidateQueryFixture, [field]: 1 }).success,
+    ).toBe(false);
   });
 });
 

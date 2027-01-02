@@ -3,12 +3,13 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTokenVerifier } from "../src/services/token-verifier.js";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runQueryCheck } from "../scripts/query-check.js";
+import { runResumeCheck } from "../scripts/resume-check.js";
 import { runReviewCheck } from "../scripts/review-check.js";
 import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
 import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
-import { testApp } from "./helpers.js";
+import { testApp, testBackend } from "./helpers.js";
 import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
 import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
 import { testUsers } from "./support/users.js";
@@ -82,7 +83,7 @@ describe("with the local stand-in", () => {
 
   it("refuses to write to a project that was not named", async () => {
     const { stdout, stderr } = await run("verify-review", ["another-project"]);
-    expect(stderr).toMatch(/Fill in|Name the project/);
+    expect(stderr).toMatch(/Name the development project/);
     expect(stdout).not.toContain("Your HireFlow email");
   });
 
@@ -98,40 +99,80 @@ describe("with the local stand-in", () => {
     expect(stdout).not.toContain(database.databaseUrl);
   }, 30_000);
 
-  // Last: it keeps a connection open, and the stand-in database serves one client.
-  it("reviews synthetic evidence through the API and cleans up after itself", async () => {
-    await seedFixtures(database.prisma);
-    const { app } = testApp({
-      env: { DATABASE_URL: database.databaseUrl },
-      backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
-    });
-    const { server, port } = await new Promise<{ server: Server; port: number }>((resolve) => {
-      const listening = app.listen(0, () =>
-        resolve({ server: listening, port: (listening.address() as AddressInfo).port }),
-      );
-    });
-    const counts = async () => [
-      await database.prisma.workspace.count(),
-      await database.prisma.job.count(),
-      await database.prisma.evidenceChangeProposal.count(),
-    ];
-    const before = await counts();
-    try {
-      const lines: string[] = [];
+  // Last: these keep a connection open, and the stand-in database serves one client.
+  describe("checks for a real project", () => {
+    let server: Server;
+    let common: {
+      prisma: TestDatabase["prisma"];
+      apiUrl: string;
+      token: string;
+      userId: string;
+      log: (line: string) => void;
+    };
+    let lines: string[];
+
+    beforeAll(async () => {
+      await seedFixtures(database.prisma);
+      const { app } = testApp({
+        env: { DATABASE_URL: database.databaseUrl },
+        backend: testBackend(database.prisma, supabase.url),
+      });
+      server = await new Promise<Server>((resolve) => {
+        const listening = app.listen(0, () => resolve(listening));
+      });
       const { id, email } = testUsers.recruiter;
-      const failures = await runReviewCheck({
+      common = {
         prisma: database.prisma,
-        apiUrl: `http://localhost:${port}`,
+        apiUrl: `http://localhost:${(server.address() as AddressInfo).port}`,
         token: await supabase.signToken({ sub: id, email }),
         userId: id,
         log: (line) => void lines.push(line),
-      });
-      expect(lines.filter((line) => line.startsWith("FAIL"))).toEqual([]);
+      };
+    });
+    beforeEach(() => {
+      lines = [];
+    });
+    afterAll(() => server?.close());
+    const failed = () => lines.filter((line) => line.startsWith("FAIL"));
+
+    it("review synthetic evidence and clean up", async () => {
+      const counts = async () => [
+        await database.prisma.workspace.count(),
+        await database.prisma.job.count(),
+        await database.prisma.evidenceChangeProposal.count(),
+      ];
+      const before = await counts();
+      const failures = await runReviewCheck(common);
+      expect(failed()).toEqual([]);
       expect(failures).toBe(0);
       expect(lines).toContain("KEPT  4 audit events, which hold no candidate data");
       expect(await counts()).toEqual(before);
-    } finally {
-      server.close();
-    }
-  }, 40_000);
+    }, 40_000);
+
+    it("take synthetic resumes to approved evidence, and do not repeat it", async () => {
+      const options = {
+        ...common,
+        storage: createDocumentStorage(supabase.url, "sb_secret_test"),
+        supabaseUrl: supabase.url,
+        publishableKey: "sb_publishable_test",
+        workspaceSlug: "northwind-demo",
+      };
+      const failures = await runResumeCheck(options);
+      expect(failed()).toEqual([]);
+      expect(failures).toBe(0);
+      const candidates = await database.prisma.candidate.count();
+
+      lines = [];
+      await runResumeCheck(options);
+      expect(lines.join()).toContain("already in this job");
+      expect(await database.prisma.candidate.count()).toBe(candidates);
+    }, 40_000);
+
+    it("answer questions about the candidates that are there", async () => {
+      // Runs after the resume check, so there is approved and waiting evidence.
+      const failures = await runQueryCheck({ ...common, workspaceSlug: "northwind-demo" });
+      expect(failed()).toEqual([]);
+      expect(failures).toBe(0);
+    }, 40_000);
+  });
 });

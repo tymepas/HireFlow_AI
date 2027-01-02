@@ -1,28 +1,20 @@
-import type { SourcePassage, SourceReference } from "@hireflow/shared";
-import {
-  candidateFixture,
-  interviewQuestionFixtures,
-  requirementFixtures,
-  resumeProposalFixtures,
-} from "@hireflow/shared/fixtures";
+import { interviewQuestionFixtures, requirementFixtures } from "@hireflow/shared/fixtures";
+import type { EvidenceMappingInput } from "../agents/contracts.js";
+import { mockCandidateQuery } from "./mock/candidate-query.js";
+import { mockEvidenceMapping } from "./mock/evidence-mapping.js";
+import { mockResumeIntelligence } from "./mock/resume-intelligence.js";
 import type { AgentName, AiProvider, StructuredRequest, StructuredResult } from "./provider.js";
 
-/** A model returns passages without IDs. The API assigns those after verification. */
-const toPassage = ({
-  id: _id,
-  workspaceId: _workspaceId,
-  candidateId: _candidateId,
-  requirementId: _requirementId,
-  createdAt: _createdAt,
-  ...passage
-}: SourceReference): SourcePassage => passage;
-
 /**
- * Fixed synthetic answers. They ignore the input and always describe the
- * @hireflow/shared fixtures, so they show shapes and wiring, not AI quality.
+ * Deterministic answers without a model. The resume, evidence and question
+ * agents apply simple rules to their real input. The other two still return fixed
+ * fixtures that ignore it. Every result is labelled as mock output.
  */
-const MOCK_OUTPUTS: Record<AgentName, unknown> = {
-  "jd-analyzer": {
+const MOCKS: Record<AgentName, (input: never) => unknown> = {
+  "resume-intelligence": (input: { document: { text: string } }) => mockResumeIntelligence(input),
+  "evidence-mapping": (input: EvidenceMappingInput) => mockEvidenceMapping(input),
+  "candidate-query": (input: { question: string }) => mockCandidateQuery(input),
+  "jd-analyzer": () => ({
     requirements: requirementFixtures.map(
       ({ label, description, category, importance, sourceExcerpt }) => ({
         label,
@@ -32,26 +24,12 @@ const MOCK_OUTPUTS: Record<AgentName, unknown> = {
         sourceExcerpt,
       }),
     ),
-  },
-  "resume-intelligence": {
-    displayName: candidateFixture.displayName,
-    email: candidateFixture.email,
-    phone: candidateFixture.phone,
-    profile: candidateFixture.profile,
-  },
-  "evidence-mapping": {
-    drafts: resumeProposalFixtures.map(({ requirementId, proposed, reason }) => ({
-      requirementId,
-      ...proposed,
-      sources: proposed.sources.map(toPassage),
-      reason,
-    })),
-  },
-  "interview-intelligence": {
+  }),
+  "interview-intelligence": () => ({
     questions: interviewQuestionFixtures
       .filter((question) => question.kind === "INITIAL")
       .map(({ requirementId, text, rationale }) => ({ requirementId, text, rationale })),
-  },
+  }),
 };
 
 export class MockProvider implements AiProvider {
@@ -59,7 +37,7 @@ export class MockProvider implements AiProvider {
 
   async generateStructured<T>(request: StructuredRequest<T>): Promise<StructuredResult<T>> {
     return {
-      data: request.schema.parse(structuredClone(MOCK_OUTPUTS[request.agent])),
+      data: request.schema.parse(MOCKS[request.agent](request.input as never)),
       meta: { mode: this.mode, model: "mock", inputTokens: 0, outputTokens: 0 },
     };
   }

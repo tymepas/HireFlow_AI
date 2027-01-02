@@ -3,8 +3,7 @@ import { fixtureIds } from "@hireflow/shared/fixtures";
 import { generateKeyPair, SignJWT } from "jose";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTokenVerifier } from "../src/services/token-verifier.js";
-import { testApp } from "./helpers.js";
+import { testApp, testBackend } from "./helpers.js";
 import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
 import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
 import { testUsers } from "./support/users.js";
@@ -21,7 +20,7 @@ beforeAll(async () => {
   ]);
   await seedFixtures(database.prisma);
   ({ app, logs } = testApp({
-    backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
+    backend: testBackend(database.prisma, supabase.url),
   }));
 }, 60_000);
 
@@ -118,7 +117,7 @@ describe("access tokens", () => {
   it("report an outage, not a bad session, when the signing keys cannot be loaded", async () => {
     // A new verifier has no cached keys.
     const fresh = testApp({
-      backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
+      backend: testBackend(database.prisma, supabase.url),
     });
     supabase.state.keysAvailable = false;
     try {

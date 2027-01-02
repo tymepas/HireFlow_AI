@@ -9,26 +9,20 @@ Built for the Agentic AI Hackathon 2027 by Product Space.
 
 ## Status
 
-The engineering foundation and sign-in are built. This is not a finished product: **no recruiting feature works end to end yet.**
+**These parts work end to end, in demo mode:** upload a resume, extract a profile, get suggested evidence for each job requirement, approve or reject it, see the history, and ask questions about the candidate pool with sourced answers.
 
-- Six endpoints are implemented: health, the current user, and listing, reading, approving and rejecting evidence proposals. The others are proposed contracts, not completed features.
-- Nothing creates proposals yet, so there is nothing to review outside the tests.
-- The AI agents return fixed mock output.
-- Sign-in, workspace access and evidence review have been tested on a real Supabase development project, with synthetic data.
-- Live Anthropic calls have not been tested, and production deployment has not been started.
+In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read the actual resume, so different resumes give different results, but they do not show what a real model would do. On the real model, five synthetic resumes gave no invented evidence and resisted a hidden instruction, but 18 of 25 evidence states matched against a target of 21. See the [evaluation](docs/ai-evaluation.md).
 
 | Area | State |
 | --- | --- |
-| Shared schemas, API contracts, synthetic fixtures | Working |
-| API server: health, validation, errors, logging, CORS | Working |
-| Landing page with API status | Working |
-| Sign-in, workspace membership, proposal review API | Working, tested on a Supabase development project |
-| Database schema and migrations | Applied to a Supabase development project |
-| Private file storage | Bucket checked on Supabase. Uploads tested locally only, and nothing uses them yet |
-| Anthropic provider | Tested with a fake client, never called live |
-| Four AI agents | Contracts and fixed mock output only |
-| Jobs, candidates, ledger, interviews, reports, queries, audit | Contracts only: these endpoints return `501` |
-| Proposal review screen | Not started |
+| Sign-in, workspaces and access checks | Working, tested on a Supabase development project |
+| Resume upload (PDF, DOCX, TXT) to private storage | Working, tested on a Supabase development project |
+| Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live: safe but more cautious than expected, with a partial pass |
+| Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
+| Candidate pool questions | Working in demo mode, where keywords are matched, and tested on Supabase. Unsupported questions are refused. Live interpretation is untested |
+| Candidate and evidence screens | Working. To be placed inside the application shell |
+| Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
+| Creating and analyzing jobs, interviews, reports, audit history screen | Not built. Their endpoints return `501` |
 | Production deployment | Not started |
 
 ## Run it locally
@@ -55,6 +49,26 @@ Copy-Item .env.example .env
 Copy-Item apps/web/.env.example apps/web/.env.local
 ```
 
+## Try the resume workflow
+
+You need a [configured Supabase project](docs/supabase-setup.md) and a workspace. Then:
+
+1. Add the synthetic job. `<project-ref>` is the first part of your Supabase URL:
+
+   ```powershell
+   npm run demo:job <project-ref> northwind-demo
+   ```
+
+2. Create the synthetic resumes in `demo-resumes`:
+
+   ```powershell
+   npm run demo:resumes
+   ```
+
+3. Run `npm run dev`, sign in, open <http://localhost:3000/candidates> and upload them.
+4. Open a candidate, choose **Find evidence**, and approve or reject the suggestions.
+5. Go back to **Candidates**, choose **Ask about candidates** and try an example question.
+
 ## Commands
 
 Run these from the repository root.
@@ -69,9 +83,14 @@ Run these from the repository root.
 | `npm run verify:shared` | Checks that both apps can import the built shared package |
 | `npm run db:validate` | Validates the Prisma schema. Needs no database |
 | `npm run test:e2e` | Runs browser tests against the production build. Run `npm run build` first |
-| `npm run test:e2e:auth` | Runs browser sign-in tests with a local stand-in for Supabase. Stop `npm run dev` first |
+| `npm run test:e2e:auth` | Runs browser tests of sign-in and the resume workflow, with a local stand-in for Supabase. Stop `npm run dev` first |
 | `npm run supabase:check` | Checks the configured Supabase project. Changes nothing |
 | `npm run supabase:verify-review` | Tests evidence review on a development project with synthetic records, then deletes them |
+| `npm run demo:job` | Adds the synthetic job to a workspace on a named development project |
+| `npm run demo:resumes` | Writes the synthetic resumes to `demo-resumes` |
+| `npm run ai:evaluate` | Runs the resume agents on the synthetic cases. Free in mock mode |
+| `npm run supabase:verify-resumes` | Tests the resume workflow on a development project, and keeps three synthetic candidates |
+| `npm run supabase:verify-queries` | Tests candidate questions against the candidates already in a development workspace |
 | `npm run access:grant` | Gives a user access to a workspace. See [setup](docs/supabase-setup.md) |
 
 The `test:e2e` commands need a browser. To use the installed Microsoft Edge, run `$env:PLAYWRIGHT_CHANNEL = "msedge"` first. Otherwise run `npx playwright install chromium` once.
@@ -110,19 +129,24 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 - If `package-lock.json` conflicts, take the version on `main` and run `npm install` again.
 - Use synthetic data only. This repository is public: never commit real resumes, keys or `.env` files.
 
-## Next phase
+## Next
 
-1. **Together:** merge sign-in, then put the application shell behind it.
-2. **Abhijit:** design tokens, application shell, job endpoints and the JD Analyzer.
-3. **Garvit:** resume upload, Resume Intelligence, Evidence Mapping, and the ledger and proposal review UI.
-4. **Abhijit:** Interview Studio, questions, notes and follow-ups.
-5. **Together:** notes to proposals, reports, candidate queries, deployment and the demo.
+1. **Abhijit:** review and merge sign-in, then put the application shell behind it.
+2. **Abhijit:** job creation and the JD Analyzer, following the [requirements contract](docs/job-requirements-contract.md).
+3. **Garvit:** the live AI evaluation, once approved.
+4. **Abhijit:** interview questions and notes. **Together:** turning notes into suggested evidence.
+5. **Together:** reports, deployment and the demo.
 
 ## Documentation
 
+- [Problem statement](docs/problem-statement.md): what we are solving, and the limits we set
 - [Architecture](docs/architecture.md): system overview, AI design and security boundaries
 - [Low-level design](docs/lld.md): code layout, database and how to add a feature
 - [Authentication](docs/auth.md): how to use sign-in in screens and endpoints
 - [Supabase setup](docs/supabase-setup.md): connecting a development project
 - [API contracts](docs/api-contracts.md): endpoints, errors and shared types
+- [Job requirements contract](docs/job-requirements-contract.md): what evidence mapping needs from the job feature
+- [Team handoff](docs/team-handoff.md): merge sequence, conflicts and who does what next
+- [Delivery readiness](docs/delivery-readiness.md): what is left before the deadline
+- [AI evaluation plan](docs/ai-evaluation.md): cases, cost and targets for live testing
 - [Demo script](docs/demo-script.md): planned walkthrough

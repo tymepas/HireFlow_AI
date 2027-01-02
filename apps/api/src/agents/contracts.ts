@@ -1,7 +1,7 @@
 import {
   boundedText,
-  CandidateProfileSchema,
-  EvidenceDraftSchema,
+  checkEvidenceClaim,
+  evidenceClaimFields,
   EvidenceStateSchema,
   IdSchema,
   JobRequirementSchema,
@@ -9,6 +9,10 @@ import {
 } from "@hireflow/shared";
 import { z } from "zod";
 import type { AgentName } from "../ai/provider.js";
+import { candidateQueryPrompt } from "../prompts/candidate-query.js";
+import { evidenceMappingPrompt } from "../prompts/evidence-mapping.js";
+import { resumeIntelligencePrompt } from "../prompts/resume-intelligence.js";
+import { CandidateQueryPlanSchema } from "../queries/plan.js";
 
 export interface AgentPrompt {
   system: string;
@@ -32,7 +36,7 @@ export interface AgentContract<I extends z.ZodType = z.ZodType, O extends z.ZodT
 const defineAgent = <I extends z.ZodType, O extends z.ZodType>(contract: AgentContract<I, O>) =>
   contract;
 
-const sourceText = z.strictObject({ id: IdSchema, text: z.string().min(1).max(200_000) });
+const SourceTextSchema = z.strictObject({ id: IdSchema, text: z.string().min(1).max(200_000) });
 const requirements = z
   .array(
     JobRequirementSchema.pick({ id: true, label: true, description: true, importance: true }),
@@ -73,36 +77,83 @@ export const jdAnalyzerAgent = defineAgent({
   buildPrompt: null,
 });
 
+/** Text copied from the source. The API looks it up and adds the page and section. */
+const quotes = z.array(boundedText(2_000)).min(1).max(5);
+
+export const ResumeExtractionSchema = z.strictObject({
+  displayName: boundedText(200).nullable(),
+  email: z.string().max(320).nullable(),
+  phone: z.string().max(40).nullable(),
+  headline: boundedText(300).nullable(),
+  summary: z.strictObject({ text: boundedText(2_000), quotes }).nullable(),
+  skills: z.array(z.strictObject({ name: boundedText(120), quotes })).max(60),
+  experience: z
+    .array(
+      z.strictObject({
+        title: boundedText(200),
+        organization: boundedText(200),
+        startDate: boundedText(40).nullable(),
+        endDate: boundedText(40).nullable(),
+        summary: boundedText(4_000).nullable(),
+        quotes,
+      }),
+    )
+    .max(30),
+  projects: z
+    .array(
+      z.strictObject({
+        name: boundedText(200),
+        summary: boundedText(2_000).nullable(),
+        quotes,
+      }),
+    )
+    .max(30),
+  education: z
+    .array(
+      z.strictObject({ qualification: boundedText(200), institution: boundedText(200), quotes }),
+    )
+    .max(15),
+  certifications: z.array(z.strictObject({ name: boundedText(200), quotes })).max(30),
+});
+export type ResumeExtraction = z.infer<typeof ResumeExtractionSchema>;
+
 export const resumeIntelligenceAgent = defineAgent({
   name: "resume-intelligence",
   owner: "garvit",
   purpose: "Extract a structured, source-backed profile from a resume",
-  input: z.strictObject({ document: sourceText }),
-  output: z.strictObject({
-    displayName: boundedText(200),
-    email: z.email().nullable(),
-    phone: boundedText(40).nullable(),
-    profile: CandidateProfileSchema,
-  }),
-  buildPrompt: null,
+  input: z.strictObject({ document: SourceTextSchema }),
+  output: ResumeExtractionSchema,
+  buildPrompt: resumeIntelligencePrompt,
 });
+
+export const EvidenceMappingInputSchema = z.strictObject({
+  requirements,
+  documents: z.array(SourceTextSchema),
+  notes: z.array(SourceTextSchema),
+  /** The approved ledger. Omit requirements from the output when nothing should change. */
+  currentEvidence,
+});
+export type EvidenceMappingInput = z.infer<typeof EvidenceMappingInputSchema>;
+
+export const EvidenceSuggestionSchema = z
+  .strictObject({
+    requirementId: IdSchema,
+    ...evidenceClaimFields,
+    sources: z.array(z.strictObject({ sourceId: IdSchema, quote: boundedText(2_000) })).max(10),
+    /** Why the ledger should change. */
+    reason: boundedText(1_000),
+  })
+  .superRefine(checkEvidenceClaim);
+export type EvidenceSuggestion = z.infer<typeof EvidenceSuggestionSchema>;
 
 export const evidenceMappingAgent = defineAgent({
   name: "evidence-mapping",
   owner: "garvit",
   purpose: "Propose evidence changes from resumes and interview notes",
-  input: z.strictObject({
-    requirements,
-    documents: z.array(sourceText),
-    notes: z.array(sourceText),
-    /** The approved ledger. Omit requirements from the output when nothing should change. */
-    currentEvidence,
-  }),
-  /** Drafts only. The service verifies each passage and saves the rest as proposals. */
-  output: z.strictObject({
-    drafts: z.array(EvidenceDraftSchema.safeExtend({ requirementId: IdSchema })),
-  }),
-  buildPrompt: null,
+  input: EvidenceMappingInputSchema,
+  /** Suggestions only. The service verifies each quote and saves the rest as proposals. */
+  output: z.strictObject({ suggestions: z.array(EvidenceSuggestionSchema).max(60) }),
+  buildPrompt: evidenceMappingPrompt,
 });
 
 export const interviewIntelligenceAgent = defineAgent({
@@ -116,7 +167,7 @@ export const interviewIntelligenceAgent = defineAgent({
     currentEvidence,
     previousQuestions: z.array(z.string()),
     /** Required for follow-ups. */
-    notes: z.array(sourceText),
+    notes: z.array(SourceTextSchema),
   }),
   output: z.strictObject({
     questions: z
@@ -132,9 +183,19 @@ export const interviewIntelligenceAgent = defineAgent({
   buildPrompt: null,
 });
 
+export const candidateQueryAgent = defineAgent({
+  name: "candidate-query",
+  owner: "garvit",
+  purpose: "Turn a recruiter's question into a search. It never writes the answer",
+  input: z.strictObject({ question: boundedText(300) }),
+  output: CandidateQueryPlanSchema,
+  buildPrompt: candidateQueryPrompt,
+});
+
 export const agentContracts = [
   jdAnalyzerAgent,
   resumeIntelligenceAgent,
   evidenceMappingAgent,
   interviewIntelligenceAgent,
+  candidateQueryAgent,
 ] as const;

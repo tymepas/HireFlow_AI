@@ -34,6 +34,7 @@ postgres-data/
 # Uploaded documents. Never commit real candidate records.
 uploads/
 storage/
+demo-resumes/
 
 # Test output
 coverage/

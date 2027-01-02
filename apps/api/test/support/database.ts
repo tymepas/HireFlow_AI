@@ -14,6 +14,7 @@ import {
   requirementFixtures,
   resumeDocumentFixture,
   resumeProposalFixtures,
+  resumeText,
   workspaceFixture,
 } from "@hireflow/shared/fixtures";
 import type { PrismaClient } from "../../src/generated/prisma/client.js";
@@ -25,6 +26,8 @@ const migrations = new URL("../../prisma/migrations/", import.meta.url);
 /** Applies every real migration, in order, to an empty in-process PostgreSQL. */
 export async function startTestDatabase() {
   const db = await PGlite.create();
+  // Like Supabase. Prisma sends times as UTC without saying so.
+  await db.exec("SET TIME ZONE 'UTC'");
   const folders = readdirSync(migrations, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
@@ -83,7 +86,11 @@ export async function seedFixtures(prisma: PrismaClient) {
   const { profile, ...candidate } = candidateFixture;
   await prisma.candidate.create({ data: { ...candidate, profile: profile ?? undefined } });
   await prisma.sourceDocument.create({
-    data: { ...resumeDocumentFixture, storagePath: "synthetic/resume.txt" },
+    data: {
+      ...resumeDocumentFixture,
+      storagePath: "synthetic/resume.txt",
+      extractedText: resumeText,
+    },
   });
 
   const { items, ...ledger } = newLedgerFixture;

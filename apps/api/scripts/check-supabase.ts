@@ -67,6 +67,14 @@ try {
     WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY relname`;
   report(true, `Connected to the database, which has ${tables.length} public tables`);
 
+  const [zone] = await prisma.$queryRaw<{ name: string }[]>`
+    SELECT current_setting('TimeZone') AS name`;
+  report(
+    zone?.name === "UTC",
+    `The database time zone is ${zone?.name ?? "unknown"}`,
+    "It must be UTC, because Prisma sends times without a zone.",
+  );
+
   const expected = readdirSync(new URL("../prisma/migrations/", import.meta.url), {
     withFileTypes: true,
   }).filter((entry) => entry.isDirectory()).length;

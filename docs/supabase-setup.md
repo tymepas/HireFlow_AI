@@ -91,6 +91,7 @@ Run it once for each person. The first run creates the workspace. To remove some
 1. Run `npm run supabase:check` again. Everything should pass.
 2. Run `npm run dev` and open <http://localhost:3000/sign-in>.
 3. Sign in. You should see your email address and workspace.
+4. To try the resume workflow, follow the steps in the [README](../README.md#try-the-resume-workflow).
 
 ## 9. Test evidence review
 
@@ -101,3 +102,42 @@ npm run supabase:verify-review <project-ref>
 ```
 
 You sign in at a prompt, and the password stays hidden. The command adds the synthetic Asha Example records, reviews them through the API as you, and checks that forged, cross-workspace, duplicate and stale reviews are refused. It then deletes the records. The audit events stay, as they should, and hold no candidate data. Never run it on production.
+
+## 10. Test the resume workflow
+
+With the API running in mock mode:
+
+```powershell
+npm run demo:job <project-ref> northwind-demo
+```
+
+```powershell
+npm run supabase:verify-resumes <project-ref> northwind-demo
+```
+
+You sign in at a prompt. The command uploads synthetic TXT, PDF and DOCX resumes, compares the stored files with the originals, tries to read them without permission, and takes them through to approved and rejected evidence. **It keeps the three synthetic candidates,** so you can use them in the demo, and deletes nothing. If they are already there, it stops without changing anything.
+
+## 11. Test candidate questions
+
+With candidates in the workspace and the API running:
+
+```powershell
+npm run supabase:verify-queries <project-ref> northwind-demo
+```
+
+You sign in at a prompt. It asks about the candidates that are already there, compares every answer with the database, and adds nothing except audit events.
+
+## Test results
+
+On the development project, 2 January 2027, with a signed-in user and mock AI:
+
+| Check | Result |
+| --- | --- |
+| `supabase:check` | All passed |
+| `supabase:verify-review` | 28 of 28 passed |
+| `supabase:verify-resumes` | 33 of 33 passed |
+| `supabase:verify-queries` | 24 of 24 passed |
+
+No approved entry was unclear or conflicting at the time, and there was one workspace and one job. Those cases are covered by the automated tests only.
+
+Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events.

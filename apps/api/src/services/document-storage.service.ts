@@ -15,13 +15,15 @@ export interface DocumentLocation {
  * Built only from IDs, never from the uploaded file name, which is untrusted and
  * may contain personal data.
  */
+export type DocumentStorage = ReturnType<typeof createDocumentStorage>;
+
 export const documentPath = ({ workspaceId, ownerId, documentId }: DocumentLocation) =>
   `${workspaceId}/${ownerId}/${documentId}`;
 
 /**
- * Private file storage. Nothing calls it yet: the resume upload will. The secret
- * key bypasses every storage policy, so this must stay on the server, and callers
- * must check workspace membership first. Paths are never sent to the browser.
+ * Private file storage. The secret key bypasses every storage policy, so this must
+ * stay on the server, and callers must check workspace membership first. Paths are
+ * never sent to the browser.
  */
 export function createDocumentStorage(supabaseUrl: string, secretKey: string) {
   const { storage } = createClient(supabaseUrl, secretKey, {

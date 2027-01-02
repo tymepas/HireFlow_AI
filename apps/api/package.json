@@ -17,7 +17,12 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "supabase:check": "tsx --env-file-if-exists=../../.env scripts/check-supabase.ts",
     "access:grant": "tsx --env-file-if-exists=../../.env scripts/grant-access.ts",
-    "supabase:verify-review": "tsx --env-file-if-exists=../../.env scripts/verify-review.ts"
+    "supabase:verify-review": "tsx --env-file-if-exists=../../.env scripts/verify-review.ts",
+    "demo:job": "tsx --env-file-if-exists=../../.env scripts/demo-job.ts",
+    "demo:resumes": "tsx --env-file-if-exists=../../.env scripts/demo-resumes.ts",
+    "ai:evaluate": "tsx --env-file-if-exists=../../.env scripts/evaluate-agents.ts",
+    "supabase:verify-resumes": "tsx --env-file-if-exists=../../.env scripts/verify-resumes.ts",
+    "supabase:verify-queries": "tsx --env-file-if-exists=../../.env scripts/verify-queries.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -25,17 +30,22 @@
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@supabase/supabase-js": "^2.121.0",
+    "busboy": "^1.6.0",
     "cors": "^2.8.6",
     "express": "^5.3.0",
+    "fflate": "^0.8.4",
     "helmet": "^9.0.0",
     "jose": "^6.3.1",
+    "mammoth": "^1.13.1",
     "pino": "^10.4.0",
+    "unpdf": "^3.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.4.3",
     "@electric-sql/pglite-socket": "^0.1.3",
     "@eslint/js": "^10.0.1",
+    "@types/busboy": "^1.5.5",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.5",

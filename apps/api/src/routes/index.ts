@@ -1,15 +1,22 @@
 import { endpoints, type EndpointContract } from "@hireflow/shared";
 import { Router } from "express";
+import type { Logger } from "pino";
 import type { Env } from "../schemas/env.js";
+import { queryCandidates } from "../services/candidate-query.service.js";
+import * as candidates from "../services/candidate.service.js";
 import { getCurrentUser } from "../services/current-user.service.js";
+import * as evidence from "../services/evidence-mapping.service.js";
 import * as review from "../services/evidence-review.service.js";
 import { getHealth } from "../services/health.service.js";
+import * as jobs from "../services/job.service.js";
+import { processCandidate } from "../services/resume-processing.service.js";
+import { uploadResumes } from "../services/resume-upload.service.js";
 import { AppError } from "../utils/errors.js";
 import { mountEndpoint, type Backend, type EndpointHandler } from "./endpoint.js";
 
 export type { Backend } from "./endpoint.js";
 
-export function createApiRouter(env: Env, backend?: Backend): Router {
+export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Router {
   const router = Router();
   const mount = <const C extends EndpointContract>(contract: C, handler: EndpointHandler<C>) =>
     mountEndpoint(router, backend, contract, handler);
@@ -19,6 +26,59 @@ export function createApiRouter(env: Env, backend?: Backend): Router {
   if (backend) {
     const { prisma } = backend;
     mount(endpoints.getCurrentUser, ({ user }) => getCurrentUser(prisma, user));
+
+    // Reads only. Creating and analyzing jobs belongs to the job feature.
+    mount(endpoints.listJobs, ({ workspaceId, query }) => jobs.listJobs(prisma, workspaceId, query));
+    mount(endpoints.getJob, ({ workspaceId, params }) =>
+      jobs.getJob(prisma, workspaceId, params.jobId),
+    );
+
+    mount(endpoints.uploadResumes, ({ workspaceId, user, requestId, params, files, signal }) =>
+      uploadResumes(
+        { ...backend, logger },
+        { workspaceId, userId: user.id, requestId },
+        params.jobId,
+        files,
+        signal,
+      ),
+    );
+    mount(endpoints.listCandidates, ({ workspaceId, query }) =>
+      candidates.listCandidates(prisma, workspaceId, query),
+    );
+    mount(endpoints.getCandidate, async ({ workspaceId, params }) =>
+      candidates.toCandidateDetail(
+        await candidates.requireCandidate(prisma, workspaceId, params.candidateId),
+      ),
+    );
+    mount(endpoints.processCandidate, ({ workspaceId, user, requestId, params }) =>
+      processCandidate(backend, { workspaceId, userId: user.id, requestId }, params.candidateId),
+    );
+    mount(endpoints.deleteCandidate, ({ workspaceId, user, requestId, params }) =>
+      candidates.deleteCandidate(
+        backend,
+        { workspaceId, userId: user.id, requestId },
+        params.candidateId,
+      ),
+    );
+
+    mount(endpoints.mapEvidence, ({ workspaceId, user, requestId, params }) =>
+      evidence.mapEvidence(
+        backend,
+        { workspaceId, userId: user.id, requestId },
+        params.jobId,
+        params.candidateId,
+      ),
+    );
+    mount(endpoints.getLedger, ({ workspaceId, params }) =>
+      evidence.getLedger(prisma, workspaceId, params.jobId, params.candidateId),
+    );
+    mount(endpoints.getEvidenceHistory, ({ workspaceId, params }) =>
+      evidence.getEvidenceHistory(prisma, workspaceId, params.evidenceItemId),
+    );
+
+    mount(endpoints.queryCandidates, ({ workspaceId, user, requestId, body }) =>
+      queryCandidates(backend, { workspaceId, userId: user.id, requestId }, body),
+    );
 
     mount(endpoints.listEvidenceProposals, ({ workspaceId, query }) =>
       review.listProposals(prisma, workspaceId, query),

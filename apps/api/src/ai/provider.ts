@@ -5,6 +5,8 @@ export const AGENT_NAMES = [
   "resume-intelligence",
   "evidence-mapping",
   "interview-intelligence",
+  /** A helper, not one of the four evidence agents: it only interprets questions. */
+  "candidate-query",
 ] as const;
 export type AgentName = (typeof AGENT_NAMES)[number];
 
@@ -14,6 +16,8 @@ export interface StructuredRequest<T> {
   system: string;
   /** User content. Wrap anything uploaded or typed with wrapUntrusted(). */
   prompt: string;
+  /** The validated agent input. Only the mock reads it: a live model sees the prompt. */
+  input: unknown;
   schema: z.ZodType<T>;
   maxTokens?: number;
 }
