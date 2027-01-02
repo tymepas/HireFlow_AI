@@ -75,7 +75,8 @@ flowchart TD
 
 Upload, reading and mapping are separate requests. A slow or failed model call never loses a file, and each step can be repeated safely:
 
-- A file that cannot be saved leaves nothing behind in storage or the database.
+- A file that cannot be saved leaves nothing behind in storage or the database. Neither does an upload that is cut short.
+- Word files are read in a separate process with little memory. See the [upload limits](upload-limits.md).
 - The same file is not added twice. Uploaded for another job, it reuses the candidate.
 - A failed or abandoned reading can be started again. Two at once cannot run.
 - Mapping again does not repeat a suggestion that is approved, waiting or rejected, unless the evidence has changed since.
@@ -94,6 +95,19 @@ Quotes are never taken from the model. The API finds them in the stored text and
 Each agent is one model call with a strict Zod output schema. TypeScript controls the order of steps. There is no agent framework.
 
 Resume Intelligence and Evidence Mapping have prompts, and mocks that apply word rules to the real input. The other two are contracts with fixed mock output. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
+
+The mock rules look at the sentence around a skill, not only its name. They prefer to claim too little:
+
+| The resume says | Profile | Evidence |
+| --- | --- | --- |
+| "Ran Kubernetes in production" | Skill | Supported or partial |
+| "Familiar with Kubernetes", "Assisted with Kubernetes" | Skill, with the quote | Unclear |
+| "Learning Kubernetes", "Interested in Kubernetes" | Not a skill | Unclear |
+| "No Kubernetes experience", "Kubernetes: none" | Not a skill | Unclear, and the summary says that it was denied |
+| One passage claims it and another denies it | Skill, with the quote | Unclear, with a conflict |
+| "Excel at teamwork", "Spring 2021", "go live" | Not a skill | None |
+
+They cover common English wordings, not every one. A person still reviews each suggestion next to its quote.
 
 `ANTHROPIC_MODEL` has no default. Pick a current model and check it with a small live test before relying on it. Models differ in which request options they accept.
 

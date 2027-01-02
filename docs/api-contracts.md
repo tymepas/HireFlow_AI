@@ -112,7 +112,7 @@ Approve returns the proposal, the updated item and the new `ledgerVersion`. Reje
 
 ## Resume upload
 
-Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The type is decided by the contents and must match the extension. Files succeed or fail separately: the response is `201` with one result per file, in order.
+Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The type is decided by the contents and must match the extension. Files succeed or fail separately: the response is `201` with one result per file, in order. A request that is malformed or cut short is refused as a whole with `400 VALIDATION_ERROR`, and nothing from it is saved. See the [limits](upload-limits.md).
 
 | Reason | Meaning |
 | --- | --- |
@@ -122,7 +122,7 @@ Send `multipart/form-data` with up to 10 files in `files`, each up to 5 MB. The 
 | `CORRUPTED` | Damaged, or text that is not UTF-8 |
 | `ENCRYPTED` | Password-protected, or an old `.doc` file |
 | `NO_TEXT` | A scan without a text layer |
-| `TOO_LONG` | Over 30 pages or 60,000 characters |
+| `TOO_LONG` | Over 30 pages or 60,000 characters, or a Word file that is too complex to read safely |
 | `DUPLICATE` | The same file is already there for this job |
 | `STORAGE_FAILED` | Could not be saved. Nothing was kept, so try again |
 
