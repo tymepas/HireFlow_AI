@@ -147,8 +147,8 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 | `supabase:verify-review` | 28 of 28 passed |
 | `supabase:verify-resumes` | 33 of 33 passed |
 | `supabase:verify-queries` | 24 of 24 passed |
-| `supabase:verify-interviews` | Not run yet |
+| `supabase:verify-interviews` | 17 of 17 passed |
 
 No approved entry was unclear or conflicting at the time, and there was one workspace and one job. Those cases are covered by the automated tests only.
 
-Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events.
+Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events. The interview check then added one interview with its questions and note, one more approved suggestion and one report.

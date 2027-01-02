@@ -27,6 +27,7 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 
 - [x] Ownership of the missing parts confirmed
 - [ ] #1 reviewed and merged
+- [ ] Review findings on #1. H1 (paging) and H2 (database verification) are fixed and wait for re-review. The details of M1 to L5 are requested from Abhijit. **M1 must be resolved before production**
 - [ ] #3, #2, #4 and the interview branch merged in the order in [team-handoff.md](team-handoff.md#merge-sequence)
 - [ ] The whole demo run once on `main`, from a clean `npm ci`
 
@@ -34,7 +35,7 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 
 - [ ] A separate Supabase project, set up with [supabase-setup.md](supabase-setup.md): sign-ups off, ES256 keys, Data API off, private `documents` bucket
 - [ ] Both migrations applied to it, **after approval**
-- [ ] `DATABASE_CA_CERT` set
+- [ ] `DATABASE_CA_CERT` set for the API, and wherever the migrations are run
 - [ ] A dedicated Anthropic key from Abhijit, with a spending limit set in the Anthropic Console
 - [ ] A decision on `AI_MODE`. Stay on `mock` unless the [evaluation targets](ai-evaluation.md#what-counts-as-good-enough) are met. The last run missed one
 
