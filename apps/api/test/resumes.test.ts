@@ -19,7 +19,7 @@ import type { AiProvider, StructuredRequest, StructuredResult } from "../src/ai/
 import { AppError } from "../src/utils/errors.js";
 import { testApp, testBackend } from "./helpers.js";
 import { startTestDatabase, type TestDatabase } from "./support/database.js";
-import { buildDocx, buildPdf } from "./support/documents.js";
+import { buildCompressedPdf, buildDocx, buildPdf } from "./support/documents.js";
 import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
 import { testUsers } from "./support/users.js";
 
@@ -266,6 +266,45 @@ describe("uploads", () => {
       reason: "TOO_LONG",
     });
   });
+
+  it("accept good files while a hostile one is stopped, and keep answering", async () => {
+    // 200 MB of drawing in 408 KB. The reader is stopped when it uses too much memory.
+    const hostile = buildCompressedPdf("0 0 m 1 1 l S ".repeat((200 * 1024 * 1024) / 14));
+    let finished = false;
+    const pending = Promise.all([
+      upload([{ name: "hostile.pdf", bytes: hostile }, asha]),
+      upload([bruno]),
+      upload([chitra]),
+    ]).finally(() => (finished = true));
+    const waits: number[] = [];
+    while (!finished) {
+      const startedAt = performance.now();
+      expect((await call(endpoints.getHealth)).status).toBe(200);
+      waits.push(performance.now() - startedAt);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const outcomes = (await pending).flatMap((response) =>
+      results(response.body).map((item) => (item.outcome === "REJECTED" ? item.reason : item.outcome)),
+    );
+    expect(outcomes).toEqual(["TOO_LONG", "ACCEPTED", "ACCEPTED", "ACCEPTED"]);
+    expect(Math.max(...waits)).toBeLessThan(1_500);
+    expect(await database.prisma.candidate.count()).toBe(3);
+  }, 30_000);
+
+  it("say that the server is busy when too many documents are waiting", async () => {
+    const files = Array.from({ length: 11 }, (_, i) => ({ name: `${i}.pdf`, bytes: buildPdf([[`Person ${i}`]]) }));
+    const responses = await Promise.all(files.map((file) => upload([file])));
+    expect(responses.every((response) => response.status === 201)).toBe(true);
+    const outcomes = responses.flatMap((response) =>
+      results(response.body).map((item) => (item.outcome === "REJECTED" ? item.reason : item.outcome)),
+    );
+    const busy = outcomes.filter((outcome) => outcome === "BUSY").length;
+    expect(busy).toBeGreaterThan(0);
+    expect(outcomes.filter((outcome) => outcome === "ACCEPTED")).toHaveLength(11 - busy);
+    expect(await database.prisma.candidate.count()).toBe(11 - busy);
+    expect(supabase.files.size).toBe(11 - busy);
+    expect(logs.join("")).toContain("Too many documents are waiting");
+  }, 30_000);
 
   it("do not create a second candidate for the same file", async () => {
     const id = await addCandidate(asha);

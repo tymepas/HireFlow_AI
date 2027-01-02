@@ -1,15 +1,69 @@
 /**
- * Reads the text of one Word document, then exits. docx.ts starts this file as a
- * separate process with little memory and no access to the API's settings, so a
- * hostile document can only stop this process.
+ * Reads the text of one PDF or Word document, then exits. isolated.ts starts this
+ * file as a separate process with little memory and no access to the API's
+ * settings, so a hostile document can only stop this process.
  *
  * In development and tests, Node.js runs this file directly as TypeScript. Import
  * only packages and types here, never another file of this project.
  */
+import { Worker } from "node:worker_threads";
 import { inflateRawSync } from "node:zlib";
-import { strToU8, zipSync } from "fflate";
-import mammoth from "mammoth";
-import type { DocxAnswer, DocxJob } from "./docx.js";
+import type { ReaderAnswer, ReaderJob, ReaderRefusal } from "./isolated.js";
+
+class Refused extends Error {
+  readonly reason: ReaderRefusal;
+  constructor(reason: ReaderRefusal) {
+    super(reason);
+    this.name = reason;
+    this.reason = reason;
+  }
+}
+
+/**
+ * Stops this process when it uses too much memory in total, or when nobody stopped
+ * it in time because the API is gone. It needs its own thread: the main one cannot
+ * check anything while it is busy with a document.
+ */
+function guard({ maxTotalMegabytes, timeoutMs }: ReaderJob): void {
+  const code = `
+    const { workerData } = require("node:worker_threads");
+    setInterval(() => {
+      if (process.memoryUsage.rss() > workerData.bytes || Date.now() > workerData.until) {
+        process.kill(process.pid, "SIGKILL");
+      }
+    }, 10);`;
+  const workerData = {
+    bytes: maxTotalMegabytes * 1024 * 1024,
+    until: Date.now() + timeoutMs + 1_000,
+  };
+  new Worker(code, { eval: true, workerData }).unref();
+}
+
+async function readPdf({ bytes, maxPages, maxTextCharacters }: ReaderJob): Promise<string> {
+  const { extractText, getDocumentProxy } = await import("unpdf");
+  let pdf;
+  try {
+    pdf = await getDocumentProxy(Uint8Array.from(bytes));
+  } catch (error) {
+    if (error instanceof Error && error.name === "PasswordException") throw new Refused("ENCRYPTED");
+    throw error;
+  }
+  if (pdf.numPages > maxPages) throw new Refused("TOO_LONG");
+  const pages: string[] = [];
+  let length = 0;
+  // One page at a time, so that reading can stop as soon as there is too much text.
+  for (let page = 1; page <= pdf.numPages; page += 1) {
+    const [text = ""] = (await extractText(pdf, { pages: [page], mergePages: false })).text;
+    length += lengthOf(text);
+    if (length > maxTextCharacters) throw new Refused("TOO_LONG");
+    // A page break inside a page would shift every later page number.
+    pages.push(text.replaceAll("\f", " "));
+  }
+  return pages.join("\f");
+}
+
+/** Without layout spaces, which are removed later. */
+const lengthOf = (text: string) => text.replace(/\s+/g, " ").trim().length;
 
 /** All that the text needs. Images, styles, fonts and macros are never opened. */
 const PARTS = [
@@ -19,13 +73,6 @@ const PARTS = [
   "word/document.xml",
 ];
 const MAIN_PART = "word/document.xml";
-
-class Refused extends Error {
-  constructor(reason: "TOO_LONG" | "UNSUPPORTED_TYPE") {
-    super(reason);
-    this.name = reason;
-  }
-}
 
 /**
  * Decompresses the needed parts. The sizes written in the archive are ignored,
@@ -79,25 +126,30 @@ function checkMarkup(part: Buffer, maxMarkup: number): void {
   if (markup > maxMarkup) throw new Refused("TOO_LONG");
 }
 
-async function read({ bytes, maxXmlBytes, maxMarkup }: DocxJob): Promise<string> {
+async function readDocx({ bytes, maxXmlBytes, maxMarkup, maxTextCharacters }: ReaderJob): Promise<string> {
+  const [{ strToU8, zipSync }, { default: mammoth }] = await Promise.all([import("fflate"), import("mammoth")]);
   const parts = readParts(Buffer.from(bytes), maxXmlBytes);
   if (!parts[MAIN_PART]) throw new Refused("UNSUPPORTED_TYPE");
   for (const part of Object.values(parts)) checkMarkup(part, maxMarkup);
   // Mammoth gets a new archive with only the checked parts in it.
   parts["[Content_Types].xml"] ??= Buffer.from(strToU8("<Types/>"));
   const buffer = Buffer.from(zipSync(parts, { level: 0 }));
-  return (await mammoth.extractRawText({ buffer })).value;
+  const text = (await mammoth.extractRawText({ buffer })).value;
+  if (lengthOf(text) > maxTextCharacters) throw new Refused("TOO_LONG");
+  return text;
 }
 
-const answer = (message: DocxAnswer, done?: () => void) => process.send?.(message, undefined, undefined, done);
+const answer = (message: ReaderAnswer, done?: () => void) =>
+  process.send?.(message, undefined, undefined, done);
 
-process.once("message", (job: DocxJob) => {
-  void read(job)
+process.once("message", (job: ReaderJob) => {
+  guard(job);
+  void (job.kind === "PDF" ? readPdf(job) : readDocx(job))
     .then(
-      (text): DocxAnswer => ({ kind: "TEXT", text }),
-      (error: unknown): DocxAnswer => ({
+      (text): ReaderAnswer => ({ kind: "TEXT", text }),
+      (error: unknown): ReaderAnswer => ({
         kind: "REFUSED",
-        reason: error instanceof Refused ? (error.message as "TOO_LONG") : "CORRUPTED",
+        reason: error instanceof Refused ? error.reason : "CORRUPTED",
         // The name only. The message can hold text from the document.
         detail: error instanceof Error ? error.name : "Unknown error",
       }),

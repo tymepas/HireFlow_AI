@@ -1,19 +1,19 @@
 import { resumeText } from "@hireflow/shared/fixtures";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { DOCX_LIMITS, readDocxText } from "../src/documents/docx.js";
 import {
   DOCX_MIME_TYPE,
   DocumentRejectedError,
   extractDocument,
   safeFileName,
 } from "../src/documents/extract.js";
+import { READER_LIMITS, readIsolated } from "../src/documents/isolated.js";
 import { describeLocation, findPassage } from "../src/documents/locate.js";
 import {
   groundInResume,
   looksLikeInstruction,
 } from "../src/services/source-verification.service.js";
-import { buildDocx, buildPdf } from "./support/documents.js";
+import { buildCompressedPdf, buildDocx, buildPdf } from "./support/documents.js";
 
 const lines = resumeText.split("\n").filter(Boolean);
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -130,7 +130,7 @@ describe("hostile Word documents", () => {
     const file = withBody("<w:p/>".repeat(600_000));
     const before = process.memoryUsage().rss;
     expect(
-      await readDocxText(file, { ...DOCX_LIMITS, maxMarkup: Infinity, maxHeapMegabytes: 64 }),
+      await readIsolated("DOCX", file, { ...READER_LIMITS, maxMarkup: Infinity, maxHeapMegabytes: 64 }),
     ).toMatchObject({ kind: "REFUSED", reason: "TOO_LONG" });
     expect(process.memoryUsage().rss - before).toBeLessThan(100 * MB);
     expect((await extractDocument("cv.docx", buildDocx(["Still working"]))).text).toBe("Still working");
@@ -138,21 +138,76 @@ describe("hostile Word documents", () => {
 
   it("stops the separate process when it takes too long", async () => {
     const file = withBody("<w:p/>".repeat(99_000));
-    expect(await readDocxText(file, { ...DOCX_LIMITS, timeoutMs: 20 })).toEqual({
+    expect(await readIsolated("DOCX", file, { ...READER_LIMITS, timeoutMs: 20 })).toEqual({
       kind: "REFUSED",
       reason: "TOO_LONG",
-      detail: "Extraction timed out",
+      detail: "Reading timed out",
     });
   });
 
   it("does not give the separate process the settings of the API", async () => {
+    // With this setting, Node.js would refuse to start at all.
     process.env["NODE_OPTIONS"] = "--this-option-does-not-exist";
     try {
       expect((await extractDocument("cv.docx", buildDocx(["Hi"]))).text).toBe("Hi");
+      expect((await extractDocument("cv.pdf", buildPdf([["Hi"]]))).text).toBe("Hi");
     } finally {
       delete process.env["NODE_OPTIONS"];
     }
   });
+});
+
+describe("hostile PDF files", () => {
+  const MB = 1024 * 1024;
+  const start = "BT /F1 11 Tf 14 TL 50 780 Td\n(Hi) Tj T* ";
+  /** 41 KB on disk. It blocked the API for more than a second when it was read there. */
+  const slow = buildCompressedPdf(`${start}${"(Hi) Tj T* ".repeat((20 * MB) / 11)}ET`);
+  /** 204 KB on disk. */
+  const large = buildCompressedPdf(`${start}ET\n${"0 0 m 1 1 l S ".repeat((100 * MB) / 14)}`);
+
+  it("keeps the API responsive, and stops when it takes too long", async () => {
+    let longest = 0;
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    }, 5);
+    const result = await readIsolated("PDF", slow, { ...READER_LIMITS, timeoutMs: 500 });
+    clearInterval(timer);
+    expect(result).toEqual({ kind: "REFUSED", reason: "TOO_LONG", detail: "Reading timed out" });
+    expect(longest).toBeLessThan(400);
+  });
+
+  // Decompressed data is not JavaScript heap, so only the total stops this one.
+  it("stops when the whole process uses too much memory", async () => {
+    const result = await readIsolated("PDF", large, { ...READER_LIMITS, maxTotalMegabytes: 120 });
+    expect(result).toMatchObject({ kind: "REFUSED", reason: "TOO_LONG" });
+    expect("detail" in result && result.detail).toMatch(/^Reading stopped/);
+    expect((await extractDocument("cv.pdf", buildPdf([["Still working"]]))).text).toBe("Still working");
+  }, 20_000);
+
+  it("stops at the first page with too much text", async () => {
+    const pages = Array.from({ length: 30 }, () => Array.from({ length: 50 }, () => "word ".repeat(16)));
+    expect(await reasonFor("cv.pdf", buildPdf(pages))).toBe("TOO_LONG");
+  });
+});
+
+describe("the queue for reading documents", () => {
+  it("reads one at a time, and refuses more when too many are waiting", async () => {
+    const files = Array.from({ length: 12 }, (_, i) =>
+      i % 2 === 0 ? reasonFor("cv.pdf", buildPdf([["Hi"]])) : reasonFor("cv.docx", buildDocx(["Hi"])),
+    );
+    // One is read, eight wait, and the rest are told to try again.
+    expect(await Promise.all(files)).toEqual([...Array(9).fill("ACCEPTED"), "BUSY", "BUSY", "BUSY"]);
+    expect(await reasonFor("cv.pdf", buildPdf([["Hi"]]))).toBe("ACCEPTED");
+  }, 30_000);
+
+  it("does not need the reader for plain text", async () => {
+    const waiting = Array.from({ length: 9 }, () => reasonFor("cv.pdf", buildPdf([["Hi"]])));
+    expect(await reasonFor("cv.txt", bytes("Hi"))).toBe("ACCEPTED");
+    await Promise.all(waiting);
+  }, 30_000);
 });
 
 describe("ordinary Word documents", () => {
