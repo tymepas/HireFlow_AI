@@ -67,7 +67,14 @@ describe("the rules for database connections", () => {
     },
   );
 
-  it.each(["ssl=0", "ssl=true", "sslmode=disable", "sslmode=no-verify", "sslaccept=accept_invalid_certs"])(
+  it.each([
+    "ssl=0",
+    "ssl=true",
+    "sslmode=disable",
+    "sslmode=no-verify",
+    "sslaccept=accept_invalid_certs",
+    "sslnegotiation=direct",
+  ])(
     "cannot be turned off with %s",
     (parameter) => {
       // The driver lets the URL override the `ssl` setting, so nothing may be left in it.
@@ -85,6 +92,12 @@ describe("the rules for database connections", () => {
       });
     },
   );
+
+  it("are the same in development with sslnegotiation=direct", () => {
+    for (const [url, ssl] of [[REMOTE, UNVERIFIED], [LOCAL, false]] as const) {
+      expect(config(`${url}?sslnegotiation=direct`, "development")).toEqual({ connectionString: url, ssl });
+    }
+  });
 
   it("never repeat the connection string in an error", () => {
     expect(() => config("postgresql://u:hunter2@db.example.com/postgres")).toThrow(
@@ -109,11 +122,13 @@ describe("real TLS connections", () => {
   };
 
   describe.each(Object.entries(clients))("from %s", (_name, connect) => {
-    it.each([
+    const cases = [
       ["log in to a server with a valid certificate", "localhost", authority, "login"],
       ["refuse a certificate from another authority", "localhost", otherAuthority, "connection"],
       ["refuse a certificate for another host name", "db.example.com", authority, "connection"],
-    ] as const)("%s", async (_title, host, trusted, reached) => {
+    ] as const;
+
+    it.each(cases)("%s", async (_title, host, trusted, reached) => {
       const server = await startTlsServer(authority.issue(host));
       const url = `postgresql://u:p@localhost:${server.port}/postgres`;
       await connect(url, "production", trusted.certificate);
@@ -121,6 +136,17 @@ describe("real TLS connections", () => {
       await connect(`${url}?sslmode=verify-full`, "development", trusted.certificate);
       expect(server.reached()).toBe(reached);
       await server.stop();
+    }, 30_000);
+
+    // The `pg` driver would replace the certificate settings with its own.
+    it.each(cases)("%s, also with sslnegotiation=direct", async (_title, host, trusted, reached) => {
+      for (const nodeEnv of ["production", "development"]) {
+        const server = await startTlsServer(authority.issue(host));
+        const url = `postgresql://u:p@localhost:${server.port}/postgres?sslnegotiation=direct`;
+        await connect(nodeEnv === "production" ? url : `${url}&sslmode=verify-full`, nodeEnv, trusted.certificate);
+        expect(server.reached()).toBe(reached);
+        await server.stop();
+      }
     }, 30_000);
   });
 
