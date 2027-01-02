@@ -2,7 +2,7 @@
 
 From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 2 January 2027. The four demo blockers are fixed in #3: broken uploads, Word files that use too much memory, long resumes in mock mode, and denied or misread skills. So is the same risk in PDF files.
 
-His review of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same day is answered in #4: H1 to H4, M1, M3, M4 and M6. Everything below is **known and not fixed**.
+His reviews of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same day are answered in #4: H1 to H4, M1, M3, M4, M6 and contact privacy. Everything below is **known and not fixed**.
 
 ## Before a public deployment
 
@@ -25,6 +25,8 @@ His review of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same da
 
 | Finding | Why it matters |
 | --- | --- |
+| Hostile resumes that repeat denials | Found in the review of #4. A resume made of very many denials, such as "no X, no Y", takes longer to search than an ordinary one. Only signed-in members can upload |
+| A rare 500 when an audit event is written | Seen now and then in the review of #4. The cause is not known, and it has not been reproduced here. The question is then not answered. Asking again works |
 | Partial uploads | If the server fails on one file, the request returns a 500 although earlier files were saved. Uploading them again is safe, and reports `DUPLICATE` |
 | PDF pages without readable content | A page whose content is missing or cannot be decoded may be accepted as an empty page, without a warning. A scanned page also gives no text. A PDF is refused as a scan only when no page has any text, so a mixed file can lose pages unnoticed |
 | Repeated quotes | A quote that appears twice is always located at its first position, so the page or section can be the wrong one |
@@ -36,6 +38,8 @@ His review of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same da
 | M2: everyday words read as a status | In a question, "open" means unresolved evidence. So "Who mentions open source?" is not understood |
 | Identity words that no list has | "Who mentions X?" can find one when a requirement contains it. "Who is X?" and "X candidates" cannot. See [architecture.md](architecture.md#candidate-pool-questions) |
 | Some legitimate topics are declined | Words such as "visa", "medical" and "family" are always declined, also for a job in that field |
+| Mixed questions are refused | "Who mentions A and has no approved evidence for B?" and "A/B" are not answered. They need two searches, or a plan with a status for each topic |
+| Privacy can hide real text | A lowercase "engineer @ booking.com" or a long number is treated as contact details. Other profile links, such as GitHub, are not |
 | L1 to L6 of #4 | Cutting of source passages, the origin of missing evidence, loading whole resumes that are not needed, errors in live mode, and more than one page in the job picker. Suggested questions that would be declined are no longer offered |
 | Mock rules are for English | See the table in [architecture.md](architecture.md#ai-design). Unusual wordings can still be read wrongly, so a person reviews every suggestion |
 

@@ -100,13 +100,16 @@ Questions **fail closed**. Code checks each one before and after any model sees 
 
 1. Rankings, hiring decisions and personal characteristics are declined. **A job's requirements never change this.** "Indian GST filing" can be searched for as a whole, because it is work, but "Indian" cannot, even when a requirement contains it.
 2. Every word must be question wording, a supported status, or a term from the job's requirements or a list of common skills and kinds of work. Otherwise nothing is searched, and the answer names the word. So "Who speaks Hindi?" finds nothing, although no pattern mentions it.
-3. A word that describes people, as in "Who is X?", "X candidates" or "people from X", must be a common skill or kind of work. A requirement is not enough. This catches identity words that no list has.
+3. A word that says what people are or have must be a common skill or kind of work: "Who is X?", "Is anyone X?", "X candidates", "people from X", "Who has X?". A requirement is not enough. This catches identity words that no list has. "Who has X experience?" and "Who mentions X?" are about work.
 4. Words such as "not", "except" and "only" are never a topic, because ignoring them would reverse the question.
 5. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
 
 These lists will never be complete. One gap is known: an unlisted identity word can still be searched for as "Who mentions X?" when a requirement contains it.
 
-**Combining:** "A and B" needs something for both, and "A or B" for one of them. This is the same for topics and for evidence states. Questions with two meanings are not answered, such as "A and B or C" or "supported A and missing B".
+**Combining:** "A and B" needs something for both, and "A or B" for one of them. "&" and "+" between topics mean "and", and "any of A, B and C" means "or". This is the same for topics and for evidence states. Questions with two meanings are not answered:
+
+- "A and B or C", "A, B" and "A/B". Terms such as "CI/CD" and "C++" are one topic.
+- "supported A and missing B", and "mentions A and has no approved evidence for B". A search has one status, and it is about every topic in the question.
 
 **What counts as a match:**
 
@@ -117,7 +120,9 @@ These lists will never be complete. One gap is known: an unlisted identity word 
 
 **Limits:** the first 200 candidates by name are searched and 50 matches are shown. When there are more, the answer itself says so. Unread resumes are always counted in the whole pool.
 
-**Contact details** are cut out of every passage and summary. What is left of a passage is still word for word in its source. Dates such as "2019-2023" stay.
+**Contact details** are left out of names, summaries and passages: email addresses, also as "asha [at] example [dot] com", phone numbers in any digits and with any separator, and LinkedIn profiles. "Kubernetes @ Spotify, 2019-2023" and "@angular/core" stay.
+
+When a cited passage has contact details in it, only the parts with the evidence are shown. Each part is word for word in its source and must say the same as in the whole passage, because "Kubernetes" cut out of "No experience with <address> Kubernetes" would claim the opposite. If no part qualifies, the entry is left out and the answer says so.
 
 The cost is that a real skill is not searchable when it is neither in the job's requirements nor on the list. Add it to the requirements, or to `queries/vocabulary.ts`.
 
