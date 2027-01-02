@@ -109,7 +109,7 @@ This was tried in a temporary merge with pull request 2, and the browser tests p
 4. Run `npm test`. The database tests apply every migration in order.
 5. Run `npm run supabase:check`, agree on the target database, then apply it with `npm run db:migrate:deploy -w @hireflow/api`.
 
-To generate SQL without a database, `prisma migrate diff` still needs some `DATABASE_URL` set, even a fake one. Without it, Prisma 7.10 prints nothing and reports success.
+To generate SQL without a database, `prisma migrate diff` still needs some `DATABASE_URL` set, even a fake one on `localhost`. Without it, Prisma 7.10 prints nothing and reports success.
 
 ## Adding an endpoint
 

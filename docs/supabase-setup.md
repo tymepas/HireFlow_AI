@@ -50,7 +50,7 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 - Use the new key formats. Supabase is retiring the older `anon` and `service_role` keys, which start with `eyJ`, in early 2027.
 - If the database password contains characters such as `@`, `#` or `/`, percent-encode them in `DATABASE_URL`.
 - The publishable key is meant to be public. The secret key and `DATABASE_URL` give full access, so they stay in the root `.env`. The web build stops if a secret key is used in a `NEXT_PUBLIC_` variable.
-- Database connections are always encrypted. In production, `DATABASE_CA_CERT` is required and the server verifies the Supabase certificate. Paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. The API refuses to start in production without it, and refuses any connection that requests `sslmode=verify-full` without a certificate.
+- Connections to a remote database are always encrypted. To also verify that the server is Supabase, paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. Production requires it, and so does a `DATABASE_URL` that asks for verification, such as `sslmode=verify-full`. Without it, nothing connects.
 
 ## 5. Check the project before changing it
 
@@ -73,6 +73,8 @@ Only do this after step 5 passes and you have agreed that this is the right data
 ```powershell
 npm run db:migrate:deploy -w @hireflow/api
 ```
+
+Migration commands refuse a remote database without `DATABASE_CA_CERT`, in case it is production. For a development project you can instead allow an unverified server, in this terminal only, with `$env:NODE_ENV = "development"`.
 
 ## 7. Give people access
 
