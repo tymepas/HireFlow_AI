@@ -130,7 +130,7 @@ describe("hostile Word documents", () => {
     const file = withBody("<w:p/>".repeat(600_000));
     const before = process.memoryUsage().rss;
     expect(
-      await readIsolated("DOCX", file, { ...READER_LIMITS, maxMarkup: Infinity, maxHeapMegabytes: 64 }),
+      await readIsolated("DOCX", file, { limits: { ...READER_LIMITS, maxMarkup: Infinity, maxHeapMegabytes: 64 } }),
     ).toMatchObject({ kind: "REFUSED", reason: "TOO_LONG" });
     expect(process.memoryUsage().rss - before).toBeLessThan(100 * MB);
     expect((await extractDocument("cv.docx", buildDocx(["Still working"]))).text).toBe("Still working");
@@ -138,7 +138,7 @@ describe("hostile Word documents", () => {
 
   it("stops the separate process when it takes too long", async () => {
     const file = withBody("<w:p/>".repeat(99_000));
-    expect(await readIsolated("DOCX", file, { ...READER_LIMITS, timeoutMs: 20 })).toEqual({
+    expect(await readIsolated("DOCX", file, { limits: { ...READER_LIMITS, timeoutMs: 20 } })).toEqual({
       kind: "REFUSED",
       reason: "TOO_LONG",
       detail: "Reading timed out",
@@ -173,7 +173,7 @@ describe("hostile PDF files", () => {
       longest = Math.max(longest, now - last);
       last = now;
     }, 5);
-    const result = await readIsolated("PDF", slow, { ...READER_LIMITS, timeoutMs: 500 });
+    const result = await readIsolated("PDF", slow, { limits: { ...READER_LIMITS, timeoutMs: 500 } });
     clearInterval(timer);
     expect(result).toEqual({ kind: "REFUSED", reason: "TOO_LONG", detail: "Reading timed out" });
     expect(longest).toBeLessThan(400);
@@ -181,7 +181,7 @@ describe("hostile PDF files", () => {
 
   // Decompressed data is not JavaScript heap, so only the total stops this one.
   it("stops when the whole process uses too much memory", async () => {
-    const result = await readIsolated("PDF", large, { ...READER_LIMITS, maxTotalMegabytes: 120 });
+    const result = await readIsolated("PDF", large, { limits: { ...READER_LIMITS, maxTotalMegabytes: 120 } });
     expect(result).toMatchObject({ kind: "REFUSED", reason: "TOO_LONG" });
     expect("detail" in result && result.detail).toMatch(/^Reading stopped/);
     expect((await extractDocument("cv.pdf", buildPdf([["Still working"]]))).text).toBe("Still working");

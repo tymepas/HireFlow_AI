@@ -23,7 +23,13 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
   const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256", use: "sig" };
   const refreshTokens = new Map<string, FakeUser>();
   const files = new Map<string, { bytes: Buffer; type: string }>();
-  const state = { keysAvailable: true, bucketPublic: false, storageAvailable: true };
+  const state = {
+    keysAvailable: true,
+    bucketPublic: false,
+    storageAvailable: true,
+    /** Called when a file has been stored, before the answer is sent. */
+    afterStore: undefined as (() => Promise<void>) | undefined,
+  };
   let url = "";
 
   const signToken = (claims: JWTPayload = {}, { expiresIn = "1h", key = privateKey } = {}) =>
@@ -98,7 +104,7 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
     else res.status(400).json({ statusCode: "404", error: "Not found", message: "Bucket not found" });
   });
   const raw = express.raw({ type: () => true, limit: "6mb" });
-  app.post("/storage/v1/object/documents/*path", raw, (req, res) => {
+  app.post("/storage/v1/object/documents/*path", raw, async (req, res) => {
     const key = [req.params.path].flat().join("/");
     if (!state.storageAvailable) {
       res.status(500).json({ statusCode: "500", error: "Internal", message: "Unavailable" });
@@ -109,6 +115,7 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
       return;
     }
     files.set(key, { bytes: req.body, type: req.get("content-type") ?? "" });
+    await state.afterStore?.();
     res.json({ Id: randomUUID(), Key: `documents/${key}` });
   });
   app.get("/storage/v1/object/documents/*path", (req, res) => {

@@ -32,12 +32,13 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
       jobs.getJob(prisma, workspaceId, params.jobId),
     );
 
-    mount(endpoints.uploadResumes, ({ workspaceId, user, requestId, params, files }) =>
+    mount(endpoints.uploadResumes, ({ workspaceId, user, requestId, params, files, signal }) =>
       uploadResumes(
         { ...backend, logger },
         { workspaceId, userId: user.id, requestId },
         params.jobId,
         files,
+        signal,
       ),
     );
     mount(endpoints.listCandidates, ({ workspaceId, query }) =>
