@@ -281,6 +281,29 @@ describe("limits", () => {
     expect(names((await ask("Who mentions Kubernetes?")).body)).toEqual(["Bruno Sample"]);
   });
 
+  it.each([
+    "Which candidates are charismatic?",
+    "Who speaks Hindi?",
+    "Who does not mention Kubernetes?",
+    "friendly TypeScript developers",
+    "Which unprocessed resumes mention TypeScript?",
+  ])("search nothing when part of the question is unsupported: %s", async (question) => {
+    const { body } = await ask(question);
+    expect(body).toMatchObject({ outcome: "NOT_UNDERSTOOD", matches: [] });
+    expect(body.answer).toMatch(/^Nothing was searched/);
+    expect(body.suggestedQuestions.length).toBeGreaterThan(0);
+  });
+
+  it("decline a shortlist by coverage", async () => {
+    for (const question of [
+      "Who has all requirements supported?",
+      "Who has the most supported evidence?",
+      "Who meets the requirements?",
+    ]) {
+      expect((await ask(question)).body).toMatchObject({ outcome: "DECLINED", matches: [] });
+    }
+  });
+
   it("do not search for contact details", async () => {
     const { body } = await ask("Who mentions example.com?");
     expect(JSON.stringify(body)).not.toMatch(/@example\.com/);
@@ -293,13 +316,13 @@ describe("limits", () => {
     expect(invented.status).toBe(502);
     provider.plan = { ...good, kind: "SQL" };
     expect((await ask("Who mentions TypeScript?")).status).toBe(502);
-    // Text that looks like SQL is only ever compared with words.
-    provider.plan = { ...good, topics: ["'; DROP TABLE candidates; --"] };
-    expect((await ask("Who mentions TypeScript?")).body.outcome).toBe("NO_MATCHES");
+    // Anything the recruiter did not ask for stops the search.
+    for (const topics of [["'; DROP TABLE candidates; --"], ["female candidates"], ["Kubernetes"]]) {
+      provider.plan = { ...good, topics };
+      const { body } = await ask("Who mentions TypeScript?");
+      expect(body).toMatchObject({ outcome: "NOT_UNDERSTOOD", matches: [] });
+    }
     expect(await database.prisma.candidate.count()).toBe(7);
-    // A model that turns a harmless question into a forbidden one is stopped too.
-    provider.plan = { ...good, topics: ["female candidates"] };
-    expect((await ask("Who mentions TypeScript?")).body.outcome).toBe("DECLINED");
   });
 
   it("validate the request", async () => {

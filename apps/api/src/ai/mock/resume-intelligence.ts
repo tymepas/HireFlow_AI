@@ -1,12 +1,7 @@
 import type { ResumeExtraction } from "../../agents/contracts.js";
+import { KNOWN_SKILLS } from "../../queries/vocabulary.js";
 import { readLines, withoutBullet, type Line } from "./text.js";
 
-const KNOWN_SKILLS = [
-  "TypeScript", "JavaScript", "Python", "Java", "Go", "Rust", "C#", "C++", "SQL", "PostgreSQL",
-  "MySQL", "MongoDB", "Redis", "Kafka", "React", "Next.js", "Node.js", "Express", "Django",
-  "Spring", "GraphQL", "Docker", "Kubernetes", "Terraform", "AWS", "Azure", "GCP", "Prisma",
-  "Figma", "Excel", "Tableau",
-];
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const mentions = (line: string, skill: string) =>
   new RegExp(`(?<![\\w+#])${escape(skill)}(?![\\w+#])`, "i").test(line);

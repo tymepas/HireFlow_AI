@@ -8,14 +8,21 @@ Status on 2 January 2027. The deadline is 3 January, 11:59 PM IST.
 
 | Step | Who | What |
 | --- | --- | --- |
-| 1 | Abhijit | Review and approve [#1](https://github.com/tymepas/HireFlow_AI/pull/1), sign-in. Garvit merges it |
-| 2 | Garvit | Change the base of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) to `main`. Merge `main` into the branch if GitHub asks for it, and mark it ready |
+| 1 | Abhijit | Review and approve [#1](https://github.com/tymepas/HireFlow_AI/pull/1), sign-in. Garvit merges it into `main` |
+| 2 | Garvit | Change the base of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) from the #1 branch to `main`, and mark it ready |
 | 3 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the two conflicts and connect the shell to sign-in |
-| 4 | Each other | Review the other's pull request. Whichever is approved first merges first |
-| 5 | The second one | Merge `main` into the branch again, resolve the candidates page and get a fresh approval |
-| 6 | Garvit | Merge candidate pool questions, which build on #3 |
+| 4 | Each other | Abhijit reviews #3 and Garvit reviews #2. Whichever is approved first merges first |
+| 5 | The second one | Merge `main` into the branch again, resolve `candidates/page.tsx` and get a fresh approval |
+| 6 | Garvit | Change the base of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) from the #3 branch to `main`, mark it ready and get Abhijit's approval |
 
-Do not delete the branch of #1 before the base of #3 has been changed. Do not rebase or force-push any of these branches.
+```text
+main <- #1 sign-in <- #3 resumes and evidence <- #4 candidate questions
+main <- #2 application shell
+```
+
+#3 contains everything in #1, and #4 contains everything in #3. Merge them in that order, with merge commits. Squashing would make the later ones conflict.
+
+**Keep each parent branch until the next pull request has moved to `main`:** the #1 branch until #3 has moved, and the #3 branch until #4 has moved. Deleting one early can close the pull request that targets it. Do not rebase or force-push any of these branches.
 
 ## Answers to the questions on #2
 
@@ -101,9 +108,11 @@ Nothing is needed to connect them. Once jobs, interview evidence or new requirem
 
 There is no database migration in #3.
 
-The candidate questions branch also changes `CandidateQueryResponse`: it adds `outcome`, `suggestedQuestions` and `interpretedBy`, and each match now has `findings` with a `basis`. Nothing else used this contract. It needs no migration either.
+#4 also changes `CandidateQueryResponse`: it adds `outcome`, `suggestedQuestions` and `interpretedBy`, and each match now has `findings` with a `basis`. Nothing else used this contract. It needs no migration either.
 
 ## Still to build
+
+**Confirm who owns each of these before starting,** so that nothing is built twice. See [delivery-readiness.md](delivery-readiness.md) for what the demo needs.
 
 | What | Owner |
 | --- | --- |

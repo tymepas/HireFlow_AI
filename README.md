@@ -19,7 +19,7 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Resume upload (PDF, DOCX, TXT) to private storage | Working, tested on a Supabase development project |
 | Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live: safe but more cautious than expected, with a partial pass |
 | Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
-| Candidate pool questions | Working in demo mode, where keywords are matched. Ranking and hiring questions are declined. Live interpretation is untested |
+| Candidate pool questions | Working in demo mode, where keywords are matched, and tested on Supabase. Unsupported questions are refused. Live interpretation is untested |
 | Candidate and evidence screens | Working. To be placed inside the application shell |
 | Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
 | Creating and analyzing jobs, interviews, reports, audit history screen | Not built. Their endpoints return `501` |
@@ -90,6 +90,7 @@ Run these from the repository root.
 | `npm run demo:resumes` | Writes the synthetic resumes to `demo-resumes` |
 | `npm run ai:evaluate` | Runs the resume agents on the synthetic cases. Free in mock mode |
 | `npm run supabase:verify-resumes` | Tests the resume workflow on a development project, and keeps three synthetic candidates |
+| `npm run supabase:verify-queries` | Tests candidate questions against the candidates already in a development workspace |
 | `npm run access:grant` | Gives a user access to a workspace. See [setup](docs/supabase-setup.md) |
 
 The `test:e2e` commands need a browser. To use the installed Microsoft Edge, run `$env:PLAYWRIGHT_CHANNEL = "msedge"` first. Otherwise run `npx playwright install chromium` once.
@@ -146,5 +147,6 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 - [API contracts](docs/api-contracts.md): endpoints, errors and shared types
 - [Job requirements contract](docs/job-requirements-contract.md): what evidence mapping needs from the job feature
 - [Team handoff](docs/team-handoff.md): merge sequence, conflicts and who does what next
+- [Delivery readiness](docs/delivery-readiness.md): what is left before the deadline
 - [AI evaluation plan](docs/ai-evaluation.md): cases, cost and targets for live testing
 - [Demo script](docs/demo-script.md): planned walkthrough

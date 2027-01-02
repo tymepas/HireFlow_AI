@@ -95,7 +95,15 @@ flowchart LR
 
 A model never answers a question and never sees a candidate. In live mode it would only turn the question into a small, validated search plan, which has no field for SQL, names, claims or sources. In mock mode, keyword rules do this. Every word of an answer comes from fixed text or from stored, source-backed evidence.
 
-The refusals are patterns that run before any model. They will miss some wordings. The second safeguard is the response itself: it has no place for a score or a recommendation, and matches are always alphabetical.
+Questions **fail closed**. Code checks each one before and after any model sees it:
+
+1. Rankings, hiring decisions and personal characteristics are declined. These are patterns, and they will miss some wordings.
+2. Every word must be question wording, a supported status, or a term from the job's requirements or a list of common skills and kinds of work. Otherwise nothing is searched, and the answer names the word. So "Who speaks Hindi?" finds nothing, although no pattern mentions it.
+3. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
+
+The cost is that a real skill is not searchable when it is neither in the job's requirements nor on the list. Add it to the requirements, or to `queries/vocabulary.ts`.
+
+The response has no place for a score or a recommendation either, and matches are always alphabetical.
 
 ## AI design
 

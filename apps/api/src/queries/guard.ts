@@ -14,6 +14,7 @@ const RANKING = new RegExp(
     String.raw`\bbetter (?:${PEOPLE}|than|fit)\b`,
     String.raw`\b(?:good|right|great|strong) (?:fit|match|hire|${PEOPLE})\b`,
     String.raw`\bsuitab\w*\b`,
+    String.raw`\b(?:most|fewest|highest|lowest)\b|(?<!\bat )\bleast\b`,
   ].join("|"),
   "i",
 );
@@ -25,6 +26,10 @@ const DECISION = new RegExp(
     String.raw`\b(?:hire|reject|shortlist|disqualify|eliminate|recommend)\b.{0,30}\b${PEOPLE}\b`,
     String.raw`\bshortlist\b`,
     String.raw`\b(?:hiring|final) (?:decision|recommendation)\b`,
+    // Deciding whether someone is good enough, or filtering by how much they cover.
+    String.raw`\b(?:qualif(?:y|ies|ied)|eligible|(?:meets?|satisf(?:y|ies)|fulfil+s?|pass(?:es)?) )`,
+    String.raw`\b(?:who|${PEOPLE})\b.{0,40}\b(?:all|every|each|enough)\b.{0,20}\b(?:requirements?|criteria|skills?)\b`,
+    String.raw`\b(?:at least|more than|fewer than|less than|exactly|only) \w+ (?:\w+ ){0,2}(?:requirements?|criteria|skills?|entries|items)\b`,
   ].join("|"),
   "i",
 );
@@ -50,15 +55,16 @@ const HARMLESS = /\bbest practices?\b|\bstress testing\b|\btop-?down\b/gi;
 
 /**
  * Finds questions that HireFlow must not answer. This runs in code before any
- * model sees the question, so a model cannot be talked out of it. It is a list of
- * patterns and will miss some wordings, which is why answers also have no place
- * for a score or an order.
+ * model sees the question, so a model cannot be talked out of it. These patterns
+ * only choose a helpful explanation. They are not the safeguard: a wording they
+ * miss is still refused by unsupportedWords(), because its words are not in the
+ * vocabulary.
  */
 export function refusalFor(question: string): RefusalReason | null {
   const text = question.normalize("NFKC").replace(HARMLESS, " ");
   if (SENSITIVE.test(text)) return "SENSITIVE";
-  if (DECISION.test(text)) return "DECISION";
   if (RANKING.test(text)) return "RANKING";
+  if (DECISION.test(text)) return "DECISION";
   return null;
 }
 

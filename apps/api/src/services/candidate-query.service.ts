@@ -11,10 +11,12 @@ import { isHeading } from "../documents/locate.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import type { Orchestrator } from "../orchestration/orchestrator.js";
 import { isInstruction, refusalFor, type RefusalReason } from "../queries/guard.js";
-import type { CandidateQueryPlan } from "../queries/plan.js";
+import { isFaithful, type CandidateQueryPlan } from "../queries/plan.js";
 import { mentions } from "../queries/terms.js";
+import { unsupportedWords, vocabularyFor } from "../queries/vocabulary.js";
 import { recordAudit, type AuditContext } from "../repositories/audit.repository.js";
 import {
+  findRequirementTexts,
   loadCandidatePool,
   type CandidatePool,
   type PoolCandidate,
@@ -62,29 +64,32 @@ export async function queryCandidates(
   const job = jobId ? await findJobWithRequirements(prisma, workspaceId, jobId) : null;
   if (jobId && !job) throw new AppError("NOT_FOUND", "Job not found");
 
+  const requirements = await findRequirementTexts(prisma, workspaceId, jobId);
+  const vocabulary = vocabularyFor(requirements.flatMap((item) => [item.label, item.description]));
+
+  // Each step can only stop the question. Nothing is searched until all have passed.
   let plan: CandidateQueryPlan | null = null;
   let interpretedBy: CandidateQueryResponse["interpretedBy"] = "RULES";
-  let refusal = refusalFor(question);
-  if (!refusal && !isInstruction(question)) {
+  const refusal = refusalFor(question);
+  const unsupported = unsupportedWords(question, vocabulary);
+  if (!refusal && !isInstruction(question) && unsupported.length === 0) {
     const result = await orchestrator.run(candidateQueryAgent, { question }, { requestId });
-    plan = result.data;
     if (result.meta.mode === "live") interpretedBy = "MODEL";
-    // A model could still turn a harmless wording into a forbidden topic.
-    refusal = refusalFor(plan.topics.join(", "));
+    if (result.data.kind !== "NOT_UNDERSTOOD" && isFaithful(result.data, question, vocabulary)) {
+      plan = result.data;
+    }
   }
 
-  const pool = await loadCandidatePool(prisma, workspaceId, jobId, MAX_CANDIDATES + 1);
   const answer: Answer = refusal
     ? { outcome: "DECLINED", answer: REFUSALS[refusal], matches: [], limitations: [] }
-    : !plan || plan.kind === "NOT_UNDERSTOOD"
-      ? {
-          outcome: "NOT_UNDERSTOOD",
-          answer:
-            "This question could not be turned into a search. Ask about a skill, a requirement, conflicting evidence or unread resumes.",
-          matches: [],
-          limitations: [],
-        }
-      : await search(prisma, workspaceId, pool, plan);
+    : plan
+      ? await search(
+          prisma,
+          workspaceId,
+          await loadCandidatePool(prisma, workspaceId, jobId, MAX_CANDIDATES + 1),
+          plan,
+        )
+      : notUnderstood(unsupported);
 
   // The question itself is not recorded, because it may contain personal data.
   await recordAudit(prisma, context, {
@@ -94,15 +99,24 @@ export async function queryCandidates(
     summary: `Candidate pool question: ${answer.outcome.toLowerCase().replaceAll("_", " ")}, ${count(answer.matches.length, "match", "matches")}`,
   });
 
-  const labels =
-    job?.requirements.map(({ label }) => label) ??
-    pool.candidates.flatMap(({ ledgers }) =>
-      ledgers.flatMap(({ items }) => items.map(({ requirement }) => requirement.label)),
-    );
   return {
     ...answer,
-    suggestedQuestions: answer.outcome === "ANSWERED" ? [] : suggestions(labels),
+    suggestedQuestions: answer.outcome === "ANSWERED" ? [] : suggestions(requirements.map(({ label }) => label)),
     interpretedBy,
+  };
+}
+
+/** Says which words stopped the question, so that it can be asked again without them. */
+function notUnderstood(unsupported: string[]): Answer {
+  const named = unsupported.slice(0, 3).map((word) => `“${word.slice(0, 40)}”`);
+  return {
+    outcome: "NOT_UNDERSTOOD",
+    answer:
+      named.length > 0
+        ? `Nothing was searched, because HireFlow cannot use ${list(named, "or")}. It searches for this job's requirements and common skills, conflicting or unresolved evidence, and unread resumes.`
+        : "Nothing was searched, because this question could not be turned into one. Ask about one thing at a time, such as a skill or a requirement.",
+    matches: [],
+    limitations: [],
   };
 }
 

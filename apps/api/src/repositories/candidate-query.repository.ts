@@ -1,5 +1,17 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
 
+/** The approved wording of the requirements in scope. */
+export const findRequirementTexts = (
+  prisma: PrismaClient,
+  workspaceId: string,
+  jobId: string | null,
+) =>
+  prisma.jobRequirement.findMany({
+    where: { workspaceId, ...(jobId ? { jobId } : {}) },
+    orderBy: [{ createdAt: "asc" }, { position: "asc" }],
+    select: { label: true, description: true },
+  });
+
 /**
  * Everything a question can be answered from, for one workspace and, if given, one
  * job. Read-only. Waiting suggestions are counted but never loaded, so they cannot

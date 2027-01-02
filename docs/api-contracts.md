@@ -140,7 +140,7 @@ An accepted candidate has the status `PROCESSING` and no profile. Call `processC
 | --- | --- |
 | `ANSWERED` | At least one candidate matches |
 | `NO_MATCHES` | The search ran and found nothing |
-| `NOT_UNDERSTOOD` | The question could not be turned into a search |
+| `NOT_UNDERSTOOD` | Nothing was searched, because some of the question is not supported. The answer names the words |
 | `DECLINED` | It asked for a ranking, a hiring decision or a personal characteristic |
 
 All four return `200`. Each match has one or more findings, and `basis` says where a finding comes from. **Always show it:**
