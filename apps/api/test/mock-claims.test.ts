@@ -211,22 +211,36 @@ describe("what a sentence says about a skill", () => {
     expect(skillsIn("Skills\nNo experience with:\nKubernetes\nTerraform\nExperience\nBuilt APIs in Python.")).toEqual(["Python"]);
   });
 
-  it("does not join N/A with the line below it, as if its A were an article", () => {
-    const text = "Asha Example\n\nSkills\nDocker: N/A\nKubernetes: 5 years";
-    expect(skillsIn(text)).toEqual(["Kubernetes"]);
-    expect(evidenceFor("Kubernetes", text)).toMatchObject({
-      state: "supported",
-      sources: [{ passage: "Kubernetes: 5 years" }],
-    });
-    expect(evidenceFor("Docker", text)).toMatchObject({
-      state: "unclear",
-      summary: "The documents say that the candidate has not done this.",
-    });
-    // These lines really do go on.
-    for (const unfinished of ["Has no experience as a\nKubernetes engineer.", "No experience with Docker and/or\nKubernetes."]) {
-      expect(skillsIn(resume(unfinished)), unfinished).toEqual([]);
-      expect(stateOf("Kubernetes", resume(unfinished)), unfinished).toBe("unclear");
-    }
+  it.each(["No", "Not used", "No experience", "n.a", "N/A"])(
+    "ends an answered entry at its line: Docker: %s",
+    (answer) => {
+      const text = `Asha Example\n\nSkills\nDocker: ${answer}\nKubernetes: 5 years`;
+      for (const document of [text, text.replace("Docker", "- Docker").replace("Kubernetes", "- Kubernetes")]) {
+        expect(skillsIn(document)).toEqual(["Kubernetes"]);
+        expect(evidenceFor("Kubernetes", document)).toMatchObject({
+          state: "supported",
+          hasConflict: false,
+          sources: [{ passage: "Kubernetes: 5 years" }],
+        });
+        expect(evidenceFor("Docker", document)).toMatchObject({
+          state: "unclear",
+          summary: "The documents say that the candidate has not done this.",
+          sources: [{ passage: `Docker: ${answer}` }],
+        });
+      }
+    },
+  );
+
+  it.each([
+    "Has no experience as a\nKubernetes engineer.",
+    "No experience with Docker and/or\nKubernetes.",
+    "Strong backend engineer, but has no\nKubernetes experience.",
+    "Cloud: no experience with\nKubernetes.",
+    "Has not used\nKubernetes.",
+    "Hosting: without\nKubernetes.",
+  ])("still reads an unfinished sentence on to the next line: %j", (text) => {
+    expect(skillsIn(resume(text))).toEqual([]);
+    expect(stateOf("Kubernetes", resume(text))).toBe("unclear");
   });
 
   it("does not let one bullet change the next", () => {

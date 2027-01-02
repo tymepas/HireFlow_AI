@@ -249,9 +249,30 @@ function findListTitles(lines: Line[]): (ListTitle | undefined)[] {
 
 const LAST_WORD_IS_OPEN =
   /(?:,|\b(?:(?<!\/)a|an|and|any|experience|for|in|knowledge|no|not|of|on|or|professional|production|the|to|used|using|with|without))$/i;
+const ENDS_IN_CONNECTOR = /(?:,|\b(?:a|an|and|any|for|in|of|on|or|the|to|using|with))$/i;
+/** Cues that need something after them, unlike "no" or "not used". */
+const ENDS_IN_OPEN_CUE = /\b(?:without|except(?: for)?|excluding|other than|instead of|rather than)$/i;
+/**
+ * A label with its whole answer, such as "Docker: No" or "Docker: Not used". It is
+ * complete, whatever its last word is, so the next line is a new entry.
+ */
+function isAnswered(text: string): boolean {
+  const [, label = "", answer = ""] = /^(.+?)(?::|\s[-\u2013\u2014])\s+([^:]+)$/.exec(text) ?? [];
+  const rest = text.slice(text.length - answer.length).replace(NOT_A_CUE, " ");
+  const other = rest.replace(CUE, " ");
+  return (
+    hasSubject(label) &&
+    other !== rest &&
+    !hasSubject(other) &&
+    !ENDS_IN_CONNECTOR.test(other.trim()) &&
+    !ENDS_IN_OPEN_CUE.test(rest)
+  );
+}
 /** A PDF breaks a sentence at the page edge. The cue may be on the other line. */
 const continues = (text: string) =>
-  !/[.!?:;]$/.test(text) && (text.length >= 60 || LAST_WORD_IS_OPEN.test(text));
+  !/[.!?:;]$/.test(text) &&
+  (text.length >= 60 || LAST_WORD_IS_OPEN.test(text)) &&
+  !isAnswered(withoutBullet(text));
 
 /** A whole page can be one line. Reading it in pieces keeps the work small. */
 const MAX_LINE = 2_000;
