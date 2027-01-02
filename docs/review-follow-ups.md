@@ -7,6 +7,7 @@ From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 
 | Finding | Why it matters |
 | --- | --- |
 | The number of simultaneous uploads is not limited | Each upload request can hold 51 MB in the API until its files are saved. Only signed-in workspace members can upload. See [the memory the server needs](upload-limits.md#memory-the-server-needs) |
+| A connected client can still slow down other uploads | Disconnecting cancels its work, but while it stays connected, each of its documents can take one turn of up to 10 seconds. There is no limit per user |
 
 ## Before live AI is enabled
 
