@@ -306,8 +306,9 @@ export function readStatements(text: string): Statement[] {
         ? ` ${next.text}`
         : "";
     const whole = before + own + after;
-    const standings = readStandings(whole);
-    const ownStandingAt = (at: number) => standings(at + before.length);
+    // Only when somebody asks: most lines of a resume are never looked at closely.
+    let standings: ((at: number) => Standing) | undefined;
+    const ownStandingAt = (at: number) => (standings ??= readStandings(whole))(at + before.length);
     const title = titles[index];
     const standingAt = (at: number) => {
       const standing = ownStandingAt(at);

@@ -8,6 +8,7 @@ import {
   EvidenceItemSchema,
   EvidenceLedgerSchema,
   EvidenceRevisionSchema,
+  EvidenceStateSchema,
 } from "../schemas/evidence.js";
 import {
   InterviewNoteSchema,
@@ -175,24 +176,79 @@ export const QuestionListSchema = z.object({ questions: z.array(InterviewQuestio
 export type QuestionList = z.infer<typeof QuestionListSchema>;
 
 export const CandidateQueryRequestSchema = z.strictObject({
-  question: boundedText(1_000),
+  question: boundedText(300),
+  /** Limits the search to candidates and evidence for one job. */
   jobId: IdSchema.nullable().default(null),
 });
 export type CandidateQueryRequest = z.infer<typeof CandidateQueryRequestSchema>;
 
-/** Matches are ordered by display name. The order is not a ranking. */
+/** Where a statement comes from. Show it with every finding. */
+export const FindingBasisSchema = z.enum([
+  /** A person approved this ledger entry. It may be partial, unclear or missing. */
+  "APPROVED_LEDGER",
+  /** The resume says so. Nobody has reviewed it. */
+  "RESUME",
+  /** The resume has not been read, so nothing is known yet. */
+  "NOT_READ",
+]);
+export type FindingBasis = z.infer<typeof FindingBasisSchema>;
+
+export const CandidateFindingSchema = z
+  .strictObject({
+    basis: FindingBasisSchema,
+    /** Set for ledger entries. */
+    requirement: z
+      .strictObject({ id: IdSchema, label: z.string(), jobId: IdSchema, jobTitle: z.string() })
+      .nullable(),
+    state: EvidenceStateSchema.nullable(),
+    hasConflict: z.boolean(),
+    text: boundedText(2_000),
+    sources: z.array(SourcePassageSchema),
+  })
+  .refine(
+    (finding) =>
+      finding.basis === "APPROVED_LEDGER"
+        ? finding.requirement !== null &&
+          finding.state !== null &&
+          (finding.sources.length > 0 || finding.state === "missing" || finding.state === "unclear")
+        : finding.requirement === null &&
+          finding.state === null &&
+          finding.sources.length > 0 === (finding.basis === "RESUME"),
+    { message: "A finding needs the sources and ledger details that its basis calls for" },
+  );
+export type CandidateFinding = z.infer<typeof CandidateFindingSchema>;
+
+export const CandidateQueryOutcomeSchema = z.enum([
+  "ANSWERED",
+  "NO_MATCHES",
+  /** The question could not be turned into a search. */
+  "NOT_UNDERSTOOD",
+  /** It asked for a ranking, a hiring decision or a protected characteristic. */
+  "DECLINED",
+]);
+export type CandidateQueryOutcome = z.infer<typeof CandidateQueryOutcomeSchema>;
+
+/**
+ * Built by the API from stored evidence. No model writes any of this text. The
+ * strict objects have no place for a score, a rank or a recommendation.
+ */
 export const CandidateQueryResponseSchema = z.strictObject({
-  answer: boundedText(5_000),
+  outcome: CandidateQueryOutcomeSchema,
+  answer: boundedText(1_000),
+  /** Alphabetical by name. The order is not a ranking. */
   matches: z.array(
     z.strictObject({
       candidateId: IdSchema,
       displayName: z.string(),
-      explanation: boundedText(2_000),
-      sources: z.array(SourcePassageSchema).min(1),
+      findings: z.array(CandidateFindingSchema).min(1),
     }),
   ),
-  /** What the answer could not cover, for example unprocessed resumes. */
+  /** What the answer does not cover, such as unread resumes or waiting suggestions. */
   limitations: z.array(boundedText(500)),
+  /** Questions that can be answered instead, or next. */
+  suggestedQuestions: z.array(boundedText(300)).max(5),
+  /** Whether simple rules or a live model turned the question into a search. */
+  interpretedBy: z.enum(["RULES", "MODEL"]),
 });
 export type CandidateQueryResponse = z.infer<typeof CandidateQueryResponseSchema>;
 
@@ -582,7 +638,7 @@ export const endpoints = {
 
   queryCandidates: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/candidate-queries",
     summary: "Answer a question about the candidate pool with cited sources",

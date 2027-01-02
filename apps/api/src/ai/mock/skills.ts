@@ -1,11 +1,6 @@
+import { KNOWN_SKILLS } from "../../queries/vocabulary.js";
 import type { Statement } from "./statements.js";
 
-export const KNOWN_SKILLS = [
-  "TypeScript", "JavaScript", "Python", "Java", "Go", "Rust", "C#", "C++", "SQL", "PostgreSQL",
-  "MySQL", "MongoDB", "Redis", "Kafka", "React", "Next.js", "Node.js", "Express", "Django",
-  "Spring", "GraphQL", "Docker", "Kubernetes", "Terraform", "AWS", "Azure", "GCP", "Prisma",
-  "Figma", "Excel", "Tableau",
-];
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**

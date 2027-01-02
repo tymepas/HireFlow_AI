@@ -14,6 +14,7 @@ import {
   requirementFixtures,
   resumeDocumentFixture,
   resumeProposalFixtures,
+  resumeText,
   workspaceFixture,
 } from "@hireflow/shared/fixtures";
 import type { PrismaClient } from "../../src/generated/prisma/client.js";
@@ -85,7 +86,11 @@ export async function seedFixtures(prisma: PrismaClient) {
   const { profile, ...candidate } = candidateFixture;
   await prisma.candidate.create({ data: { ...candidate, profile: profile ?? undefined } });
   await prisma.sourceDocument.create({
-    data: { ...resumeDocumentFixture, storagePath: "synthetic/resume.txt" },
+    data: {
+      ...resumeDocumentFixture,
+      storagePath: "synthetic/resume.txt",
+      extractedText: resumeText,
+    },
   });
 
   const { items, ...ledger } = newLedgerFixture;

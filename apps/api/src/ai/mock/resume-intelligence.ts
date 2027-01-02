@@ -1,6 +1,7 @@
 import type { ResumeExtraction } from "../../agents/contracts.js";
+import { KNOWN_SKILLS } from "../../queries/vocabulary.js";
 import { clip, excerpt, prefix } from "./bounds.js";
-import { findSkill, KNOWN_SKILLS } from "./skills.js";
+import { findSkill } from "./skills.js";
 import { readStatements } from "./statements.js";
 import { readLines, withoutBullet, type Line } from "./text.js";
 

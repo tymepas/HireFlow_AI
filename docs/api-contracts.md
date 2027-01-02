@@ -2,7 +2,7 @@
 
 The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoints.ts). It defines every path, schema, status code and owner, and both apps import it. This page is a summary.
 
-**Sixteen of 30 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
+**Seventeen of 30 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
 
 ## Conventions
 
@@ -46,7 +46,7 @@ The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoin
 | `generateFollowUps` | `POST /interviews/:sessionId/follow-ups` | Generate follow-up questions from notes and the ledger | 201 | Abhijit | No |
 | `createReport` | `POST /interviews/:sessionId/reports` | Generate a report from the current ledger version | 201 | Abhijit | No |
 | `getReport` | `GET /reports/:reportId` | Get a saved report | 200 | Abhijit | No |
-| `queryCandidates` | `POST /candidate-queries` | Answer a question about the candidate pool with cited sources | 200 | Garvit | No |
+| `queryCandidates` | `POST /candidate-queries` | Answer a question about the candidate pool with cited sources | 200 | Garvit | **Yes** |
 | `listAuditEvents` | `GET /audit-events` | List audit events, newest first | 200 | Abhijit | No |
 
 ## Errors
@@ -132,6 +132,27 @@ An accepted candidate has the status `PROCESSING` and no profile. Call `processC
 ## Evidence mapping
 
 `mapEvidence` needs a `READY` job and a `READY` candidate. It returns the unchanged ledger, every open proposal for it, and `discarded`: the number of suggestions dropped because a quote could not be used. Show that number, because it tells the recruiter that something was held back.
+
+## Candidate pool questions
+
+`queryCandidates` takes a `question` of up to 300 characters and an optional `jobId`. Without a job it searches the whole workspace.
+
+| `outcome` | Meaning |
+| --- | --- |
+| `ANSWERED` | At least one candidate matches |
+| `NO_MATCHES` | The search ran and found nothing |
+| `NOT_UNDERSTOOD` | Nothing was searched, because some of the question is not supported. The answer names the words |
+| `DECLINED` | It asked for a ranking, a hiring decision or a personal characteristic |
+
+All four return `200`. Each match has one or more findings, and `basis` says where a finding comes from. **Always show it:**
+
+| `basis` | Meaning | Sources |
+| --- | --- | --- |
+| `APPROVED_LEDGER` | A ledger entry, with its requirement, state and conflict flag | At least one, unless the state is `missing` or `unclear` |
+| `RESUME` | The resume says so. Nobody has reviewed it | At least one |
+| `NOT_READ` | The resume has not been read, so nothing is known | None |
+
+Waiting suggestions never appear as findings. `limitations` says how many there are, how many resumes could not be searched, and how many candidates only deny the topic. **Always show the limitations:** they also say when a match is unclear, when an entry has no source, and when a list is not complete. Matches are alphabetical. `interpretedBy` is `RULES` in mock mode and `MODEL` in live mode.
 
 ## Fixtures
 

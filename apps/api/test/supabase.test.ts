@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runQueryCheck } from "../scripts/query-check.js";
 import { runResumeCheck } from "../scripts/resume-check.js";
 import { runReviewCheck } from "../scripts/review-check.js";
 import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
@@ -165,6 +166,13 @@ describe("with the local stand-in", () => {
       await runResumeCheck(options);
       expect(lines.join()).toContain("already in this job");
       expect(await database.prisma.candidate.count()).toBe(candidates);
+    }, 40_000);
+
+    it("answer questions about the candidates that are there", async () => {
+      // Runs after the resume check, so there is approved and waiting evidence.
+      const failures = await runQueryCheck({ ...common, workspaceSlug: "northwind-demo" });
+      expect(failed()).toEqual([]);
+      expect(failures).toBe(0);
     }, 40_000);
   });
 });

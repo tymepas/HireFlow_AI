@@ -37,7 +37,9 @@ describe("fixtures", () => {
       ...(profile?.skills ?? []).flatMap((entry) => entry.sources),
       ...(profile?.experience ?? []).flatMap((entry) => entry.sources),
       ...(profile?.education ?? []).flatMap((entry) => entry.sources),
-      ...fixtures.candidateQueryFixture.matches.flatMap((match) => match.sources),
+      ...fixtures.candidateQueryFixture.matches.flatMap((match) =>
+        match.findings.flatMap((finding) => finding.sources),
+      ),
     ];
     expect(references.length).toBeGreaterThan(8);
     for (const ref of references) {

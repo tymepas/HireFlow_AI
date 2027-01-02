@@ -1,6 +1,6 @@
 # Demo script
 
-**This is a plan.** Steps 2 to 6 work in demo mode. Steps 1 and 7 to 10 are not built yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
+**This is a plan.** Steps 2 to 6 and step 10 work in demo mode. Steps 1 and 7 to 9 are not built yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
 
 Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until jobs can be created in the app. Never use a real resume.
 
@@ -15,7 +15,7 @@ Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run
 | 7 | Generate interview questions and add the Kubernetes note | Questions come from the gaps |
 | 8 | Approve the new proposal and open the item's history | The earlier revision and the approver are kept |
 | 9 | Generate a follow-up question, then the report | The report has evidence and open questions, with no score or recommendation |
-| 10 | Ask which candidates have TypeScript API experience | The answer cites sources and does not rank people |
+| 10 | Ask "Which candidates mention TypeScript?", then "Who is the best candidate?" | The answer separates approved evidence from resume claims, with sources. The second question is declined, and alternatives are offered |
 
 ## A clean workspace for the recording
 

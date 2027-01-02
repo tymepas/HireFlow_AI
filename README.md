@@ -9,7 +9,7 @@ Built for the Agentic AI Hackathon 2027 by Product Space.
 
 ## Status
 
-**One part works end to end, in demo mode:** upload a resume, extract a profile, get suggested evidence for each job requirement, approve or reject it, and see the history.
+**These parts work end to end, in demo mode:** upload a resume, extract a profile, get suggested evidence for each job requirement, approve or reject it, see the history, and ask questions about the candidate pool with sourced answers.
 
 In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read the actual resume, so different resumes give different results, but they do not show what a real model would do. On the real model, five synthetic resumes gave no invented evidence and resisted a hidden instruction, but 18 of 25 evidence states matched against a target of 21. See the [evaluation](docs/ai-evaluation.md).
 
@@ -19,9 +19,10 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Resume upload (PDF, DOCX, TXT) to private storage | Working, tested on a Supabase development project |
 | Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live: safe but more cautious than expected, with a partial pass |
 | Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
+| Candidate pool questions | Working in demo mode, where keywords are matched, and tested on Supabase. Unsupported questions are refused. Live interpretation is untested |
 | Candidate and evidence screens | Working. To be placed inside the application shell |
 | Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
-| Creating and analyzing jobs, interviews, reports, candidate queries, audit history screen | Not built. Their endpoints return `501` |
+| Creating and analyzing jobs, interviews, reports, audit history screen | Not built. Their endpoints return `501` |
 | Production deployment | Not started |
 
 ## Run it locally
@@ -66,6 +67,7 @@ You need a [configured Supabase project](docs/supabase-setup.md) and a workspace
 
 3. Run `npm run dev`, sign in, open <http://localhost:3000/candidates> and upload them.
 4. Open a candidate, choose **Find evidence**, and approve or reject the suggestions.
+5. Go back to **Candidates**, choose **Ask about candidates** and try an example question.
 
 ## Commands
 
@@ -88,6 +90,7 @@ Run these from the repository root.
 | `npm run demo:resumes` | Writes the synthetic resumes to `demo-resumes` |
 | `npm run ai:evaluate` | Runs the resume agents on the synthetic cases. Free in mock mode |
 | `npm run supabase:verify-resumes` | Tests the resume workflow on a development project, and keeps three synthetic candidates |
+| `npm run supabase:verify-queries` | Tests candidate questions against the candidates already in a development workspace |
 | `npm run access:grant` | Gives a user access to a workspace. See [setup](docs/supabase-setup.md) |
 
 The `test:e2e` commands need a browser. To use the installed Microsoft Edge, run `$env:PLAYWRIGHT_CHANNEL = "msedge"` first. Otherwise run `npx playwright install chromium` once.
@@ -132,7 +135,7 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 2. **Abhijit:** job creation and the JD Analyzer, following the [requirements contract](docs/job-requirements-contract.md).
 3. **Garvit:** the live AI evaluation, once approved.
 4. **Abhijit:** interview questions and notes. **Together:** turning notes into suggested evidence.
-5. **Together:** reports, candidate queries, deployment and the demo.
+5. **Together:** reports, deployment and the demo.
 
 ## Documentation
 
@@ -144,5 +147,6 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 - [API contracts](docs/api-contracts.md): endpoints, errors and shared types
 - [Job requirements contract](docs/job-requirements-contract.md): what evidence mapping needs from the job feature
 - [Team handoff](docs/team-handoff.md): merge sequence, conflicts and who does what next
+- [Delivery readiness](docs/delivery-readiness.md): what is left before the deadline
 - [AI evaluation plan](docs/ai-evaluation.md): cases, cost and targets for live testing
 - [Demo script](docs/demo-script.md): planned walkthrough
