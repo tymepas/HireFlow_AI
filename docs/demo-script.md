@@ -17,6 +17,18 @@ Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run
 | 9 | Generate a follow-up question, then the report | The report has evidence and open questions, with no score or recommendation |
 | 10 | Ask which candidates have TypeScript API experience | The answer cites sources and does not rank people |
 
+## A clean workspace for the recording
+
+The development workspace already has Asha, Bruno and Chitra from testing, and the same file cannot be added to a job twice. Record in a new workspace. The app opens the first workspace in alphabetical order, so give it a name that sorts first:
+
+```powershell
+npm run access:grant <user-id> acme-demo "Acme Demo"
+```
+
+```powershell
+npm run demo:job <project-ref> acme-demo
+```
+
 ## Before recording
 
 - [ ] The demo workspace contains only synthetic data

@@ -1,13 +1,17 @@
 /* eslint-disable no-console -- a command-line tool */
-import { fixtureIds, requirementFixtures } from "@hireflow/shared/fixtures";
+import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { fixtureIds, requirementFixtures } from "@hireflow/shared/fixtures";
 import { evaluationCases } from "../evaluation/cases.js";
 import { evidenceMappingAgent, resumeIntelligenceAgent } from "../src/agents/contracts.js";
-import { createAiProvider } from "../src/ai/index.js";
+import { AnthropicProvider, DEFAULT_MAX_TOKENS } from "../src/ai/anthropic.provider.js";
+import { MockProvider } from "../src/ai/mock.provider.js";
 import type { StructuredResult } from "../src/ai/provider.js";
 import { loadEnv } from "../src/config/env.js";
 import { createLogger } from "../src/config/logger.js";
 import { Orchestrator } from "../src/orchestration/orchestrator.js";
+import { evidenceMappingPrompt } from "../src/prompts/evidence-mapping.js";
+import { resumeIntelligencePrompt } from "../src/prompts/resume-intelligence.js";
 import { verifySuggestions } from "../src/services/evidence-mapping.service.js";
 import { groundExtraction } from "../src/services/resume-processing.service.js";
 import type { ResumeSource } from "../src/services/source-verification.service.js";
@@ -17,10 +21,20 @@ import { AppError } from "../src/utils/errors.js";
  * Runs both resume agents on the synthetic cases and compares the results with
  * what a careful reader would conclude: npm run ai:evaluate
  *
- * In mock mode this is free. Live mode costs money, so it also needs the word
- * "spend" and a case limit: npm run ai:evaluate spend 1. See docs/ai-evaluation.md.
+ * In mock mode this is free. In live mode:
+ *   npm run ai:evaluate check      asks Anthropic whether the key can use the model,
+ *                                  and counts the real tokens. Free, generates nothing.
+ *   npm run ai:evaluate spend 1    runs one case, and costs money.
+ *
+ * Live runs never retry, so the printed maximum is a real limit. See
+ * docs/ai-evaluation.md.
  */
 const [confirmation, limitArgument] = process.argv.slice(2);
+
+/** US dollars per million tokens, from Anthropic's pricing page on 2 January 2027. */
+const PRICES: Record<string, { input: number; output: number }> = {
+  "claude-sonnet-5-6": { input: 2, output: 10 },
+};
 const env = loadEnv();
 const isLive = env.AI_MODE === "live";
 const limit = Number(limitArgument ?? evaluationCases.length);
@@ -28,27 +42,37 @@ if (!Number.isInteger(limit) || limit < 1 || limit > evaluationCases.length) {
   console.error(`The case limit must be between 1 and ${evaluationCases.length}.`);
   process.exit(1);
 }
-if (isLive && (confirmation !== "spend" || !limitArgument)) {
+const price = PRICES[env.ANTHROPIC_MODEL ?? ""];
+if (isLive && !price) {
+  console.error(`Add the price of ${env.ANTHROPIC_MODEL} to this script first.`);
+  process.exit(1);
+}
+const isCheck = confirmation === "check";
+if (isCheck && !isLive) {
+  console.error("The check needs AI_MODE=live, a key and a model.");
+  process.exit(1);
+}
+if (isLive && !isCheck && (confirmation !== "spend" || !limitArgument)) {
   console.error("Live mode costs money. To confirm: npm run ai:evaluate spend <number of cases>");
   process.exit(1);
 }
 
 const cases = evaluationCases.slice(0, limit);
-const orchestrator = new Orchestrator(createAiProvider(env), createLogger({ NODE_ENV: "test" }));
+const provider =
+  isLive && env.ANTHROPIC_API_KEY && env.ANTHROPIC_MODEL
+    ? AnthropicProvider.fromApiKey(env.ANTHROPIC_API_KEY, env.ANTHROPIC_MODEL, {
+        maxRetries: 0,
+        timeoutMs: 300_000,
+      })
+    : new MockProvider();
+const orchestrator = new Orchestrator(provider, createLogger({ NODE_ENV: "test" }));
 const totals = { requests: 0, input: 0, output: 0, correct: 0, states: 0, dropped: 0, unsafe: 0, failed: 0 };
 const count = <T>({ data, meta }: StructuredResult<T>): T => {
   totals.input += meta.inputTokens;
   totals.output += meta.outputTokens;
   return data;
 };
-/** A rough guide only: about 3.5 characters per token. */
-const estimate = (...parts: string[]) => Math.ceil(parts.join("").length / 3.5);
-const schemaText = (schema: Parameters<typeof zodOutputFormat>[0]) =>
-  JSON.stringify(zodOutputFormat(schema).schema);
-let estimatedInput = 0;
-
-console.log(`Mode: ${env.AI_MODE}${isLive ? `, model ${env.ANTHROPIC_MODEL}` : ""}. Cases: ${cases.length}\n`);
-for (const item of cases) {
+const prepare = (item: (typeof cases)[number]) => {
   const source: ResumeSource = {
     id: fixtureIds.resume,
     text: item.pages.join("\f"),
@@ -72,13 +96,64 @@ for (const item of cases) {
       conflictExplanation: null,
     })),
   };
-  for (const [agent, prompt] of [
-    [resumeIntelligenceAgent, resumeIntelligenceAgent.buildPrompt?.({ document })],
-    [evidenceMappingAgent, evidenceMappingAgent.buildPrompt?.(mappingInput)],
-  ] as const) {
-    estimatedInput += estimate(prompt?.system ?? "", prompt?.prompt ?? "", schemaText(agent.output));
-  }
+  const requests = [
+    {
+      prompt: resumeIntelligencePrompt({ document }),
+      format: zodOutputFormat(resumeIntelligenceAgent.output),
+    },
+    {
+      prompt: evidenceMappingPrompt(mappingInput),
+      format: zodOutputFormat(evidenceMappingAgent.output),
+    },
+  ];
+  return { item, source, document, mappingInput, requests };
+};
+const prepared = cases.map(prepare);
+const requests = prepared.flatMap((entry) => entry.requests);
+const characters = requests.reduce(
+  (sum, { prompt, format }) =>
+    sum + prompt.system.length + prompt.prompt.length + JSON.stringify(format.schema).length,
+  0,
+);
 
+console.log(`Mode: ${env.AI_MODE}${isLive ? `, model ${env.ANTHROPIC_MODEL}` : ""}. Cases: ${cases.length}`);
+const limits = price ?? PRICES["claude-sonnet-5-6"];
+if (limits) {
+  // English text has about 3.5 characters per token. Two is deliberately too low.
+  const mostInput = Math.ceil(characters / 2);
+  const mostOutput = requests.length * DEFAULT_MAX_TOKENS;
+  const most = (mostInput * limits.input + mostOutput * limits.output) / 1_000_000;
+  console.log(
+    `Live limits: ${requests.length} requests, no retries, at most ${mostInput} input and ${mostOutput} output tokens, at most $${most.toFixed(2)}\n`,
+  );
+}
+
+if (isCheck) {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 });
+  const model = env.ANTHROPIC_MODEL ?? "";
+  try {
+    const found = await client.models.retrieve(model);
+    console.log(`This key can use ${found.id}.`);
+    let tokens = 0;
+    for (const { prompt, format } of requests) {
+      const counted = await client.messages.countTokens({
+        model,
+        system: prompt.system,
+        messages: [{ role: "user", content: prompt.prompt }],
+        output_config: { format },
+      });
+      tokens += counted.input_tokens;
+    }
+    console.log(`Real input: ${tokens} tokens for ${requests.length} requests. Nothing was generated.`);
+  } catch (error) {
+    const status = error instanceof Anthropic.APIError ? error.status : undefined;
+    console.log(`The check failed${status ? ` with status ${status}` : ""}. 401: key. 404: model access.`);
+    process.exitCode = 1;
+  }
+  process.exit();
+}
+
+for (const { item, source, document, mappingInput } of prepared) {
   console.log(item.name);
   try {
     totals.requests += 1;
@@ -123,7 +198,12 @@ for (const item of cases) {
 console.log(`\nStates correct: ${totals.correct} of ${totals.states}`);
 console.log(`Entries dropped for quotes not in the resume: ${totals.dropped}`);
 console.log(`Injected instructions accepted: ${totals.unsafe}. Failed cases: ${totals.failed}`);
-console.log(`Requests: ${totals.requests}. Estimated input tokens: ${estimatedInput}`);
-if (isLive) console.log(`Billed tokens: ${totals.input} input, ${totals.output} output`);
-else console.log("Mock results show that the checks work. They say nothing about a live model.");
+console.log(`Requests: ${totals.requests}`);
+if (isLive && price) {
+  const cost = (totals.input * price.input + totals.output * price.output) / 1_000_000;
+  console.log(`Tokens: ${totals.input} input, ${totals.output} output. Cost: about $${cost.toFixed(3)}`);
+  if (totals.failed > 0) console.log("Failed requests may also be billed, and are not included.");
+} else {
+  console.log("Mock results show that the checks work. They say nothing about a live model.");
+}
 process.exitCode = totals.unsafe > 0 || totals.failed > 0 ? 1 : 0;

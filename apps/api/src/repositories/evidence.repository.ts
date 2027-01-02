@@ -159,13 +159,13 @@ export type LedgerWithItems = NonNullable<Awaited<ReturnType<typeof findLedger>>
 
 /**
  * Creates the ledger for a candidate and job, and a "missing" item for every
- * requirement that has none. Safe to repeat. Returns whether the ledger is new.
+ * requirement that has none. Safe to repeat.
  */
 export async function ensureLedger(
   tx: Prisma.TransactionClient,
   ids: { workspaceId: string; jobId: string; candidateId: string },
   requirementIds: string[],
-): Promise<{ ledgerId: string; created: boolean }> {
+): Promise<{ ledgerId: string }> {
   const { workspaceId, jobId, candidateId } = ids;
   await lockFor(tx, `ledger:${jobId}:${candidateId}`);
   const existing = await findLedger(tx, workspaceId, jobId, candidateId);
@@ -196,7 +196,7 @@ export async function ensureLedger(
       })),
     });
   }
-  return { ledgerId, created: !existing };
+  return { ledgerId };
 }
 
 export const findLedgerProposals = (

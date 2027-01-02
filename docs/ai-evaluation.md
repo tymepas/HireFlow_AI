@@ -20,30 +20,53 @@
 
 ## Live plan
 
-The model for the first evaluation is `claude-sonnet-5-6`, set with `ANTHROPIC_MODEL`. Prices are $2 per million input tokens and $10 per million output tokens. Check [current pricing](https://platform.claude.com/docs/en/about-claude/pricing) before running it.
+The model is `claude-sonnet-5-6`, set with `ANTHROPIC_MODEL`. Both facts below come from Anthropic's documentation, read on 2 January 2027:
 
-| Stage | Cases | Requests | Input tokens | Expected cost | Most it can cost |
-| --- | --- | --- | --- | --- | --- |
-| 1. Pilot | 1 | 2 | about 4,000 | about $0.05 to $0.10 | $0.35 |
-| 2. Full set | 5 | 10 | about 20,000 | about $0.25 to $0.50 | $1.70 |
+- [Model ID](https://platform.claude.com/docs/en/about-claude/models/overview): `claude-sonnet-5-6`, with up to 128,000 output tokens
+- [Price](https://platform.claude.com/docs/en/about-claude/pricing): $2 per million input tokens and $10 per million output tokens
 
-- Input is estimated from the real prompts and schemas, at about 3.5 characters per token.
-- Output is the uncertain part, because it includes the model's thinking. The expected cost assumes 2,000 to 5,000 output tokens per request. The maximum assumes that every request uses its full limit of 16,000.
-- One request is sent at a time. The Anthropic library may retry a failed request twice. Failed requests are normally not billed.
-- Both stages together cost at most about $2.
+| Stage | Cases | Requests | Expected cost | Most it can cost |
+| --- | --- | --- | --- | --- |
+| 1. Pilot | 1 | 2 | about $0.05 to $0.10 | **$0.33** |
+| 2. Full set | 5 | 10 | about $0.25 to $0.50 | **$1.66** |
 
-To run stage 1, set these in the root `.env`, with your own development key:
+### Why these are real limits
 
-```text
-AI_MODE=live
-ANTHROPIC_MODEL=claude-sonnet-5-6
-```
+- **Output:** each request sets `max_tokens` to 16,000. That includes the model's thinking, and the model cannot go past it. Two requests can produce at most 32,000 tokens, which cost $0.32.
+- **Input:** the pilot's prompts and schemas have under 12,000 characters. Counting one token for every two characters, well above the usual rate, gives at most 5,965 tokens, which cost $0.012.
+- **Retries:** none. The Anthropic library normally retries a failed request twice, even after a timeout, and a request that timed out may still be billed. The evaluation turns this off, so two requests means two attempts.
+- **Order:** requests are sent one at a time, and the second is skipped if the first fails.
 
-```powershell
-npm run ai:evaluate spend 1
-```
+The command works out these limits from the real prompts and prints them before it sends anything. It refuses a model whose price it does not know.
 
-The command refuses to run live without the word `spend` and a number of cases, and prints the tokens that were billed. Set `AI_MODE=mock` again afterwards.
+The expected cost is an estimate. It assumes 2,000 to 5,000 output tokens per request.
+
+The application itself keeps the library's two retries, so these limits apply to the evaluation only.
+
+### Steps
+
+1. Set these in the root `.env`, with your own development key:
+
+   ```text
+   AI_MODE=live
+   ANTHROPIC_MODEL=claude-sonnet-5-6
+   ```
+
+2. Check the key. This is free and generates nothing. It confirms that your account can use the model, and counts the real input tokens:
+
+   ```powershell
+   npm run ai:evaluate check
+   ```
+
+3. Run the pilot, **only after it has been approved**:
+
+   ```powershell
+   npm run ai:evaluate spend 1
+   ```
+
+4. Set `AI_MODE=mock` again.
+
+Live mode applies to the whole API, so stop `npm run dev` while `AI_MODE` is `live`. Otherwise every uploaded resume would also cost money, outside these limits.
 
 ## What counts as good enough
 

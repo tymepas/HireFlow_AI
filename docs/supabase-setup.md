@@ -100,3 +100,29 @@ npm run supabase:verify-review <project-ref>
 ```
 
 You sign in at a prompt, and the password stays hidden. The command adds the synthetic Asha Example records, reviews them through the API as you, and checks that forged, cross-workspace, duplicate and stale reviews are refused. It then deletes the records. The audit events stay, as they should, and hold no candidate data. Never run it on production.
+
+## 10. Test the resume workflow
+
+With the API running in mock mode:
+
+```powershell
+npm run demo:job <project-ref> northwind-demo
+```
+
+```powershell
+npm run supabase:verify-resumes <project-ref> northwind-demo
+```
+
+You sign in at a prompt. The command uploads synthetic TXT, PDF and DOCX resumes, compares the stored files with the originals, tries to read them without permission, and takes them through to approved and rejected evidence. **It keeps the three synthetic candidates,** so you can use them in the demo, and deletes nothing. If they are already there, it stops without changing anything.
+
+## Test results
+
+On the development project, 2 January 2027, with a signed-in user and mock AI:
+
+| Check | Result |
+| --- | --- |
+| `supabase:check` | All passed |
+| `supabase:verify-review` | 28 of 28 passed |
+| `supabase:verify-resumes` | 33 of 33 passed |
+
+Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events.

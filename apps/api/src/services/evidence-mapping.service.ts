@@ -7,9 +7,9 @@ import type {
 } from "@hireflow/shared";
 import { evidenceMappingAgent, type EvidenceSuggestion } from "../agents/contracts.js";
 import { findPassage } from "../documents/locate.js";
-import type { PrismaClient } from "../generated/prisma/client.js";
+import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import type { Orchestrator } from "../orchestration/orchestrator.js";
-import { recordAudit, type AuditContext } from "../repositories/audit.repository.js";
+import { recordAudit, type AuditContext, type NewAuditEvent } from "../repositories/audit.repository.js";
 import { lockFor } from "../repositories/candidate.repository.js";
 import {
   ensureLedger,
@@ -101,9 +101,12 @@ export async function mapEvidence(
   candidateId: string,
 ): Promise<MapEvidenceResponse> {
   const { workspaceId, requestId } = context;
-  const job = await findJobWithRequirements(prisma, workspaceId, jobId);
+  const [job, candidate, existing] = await Promise.all([
+    findJobWithRequirements(prisma, workspaceId, jobId),
+    requireCandidate(prisma, workspaceId, candidateId),
+    findLedger(prisma, workspaceId, jobId, candidateId),
+  ]);
   if (!job) throw new AppError("NOT_FOUND", "Job not found");
-  const candidate = await requireCandidate(prisma, workspaceId, candidateId);
   if (job.status !== "READY" || job.requirements.length === 0) {
     throw new AppError("CONFLICT", "This job has no approved requirements yet");
   }
@@ -123,10 +126,15 @@ export async function mapEvidence(
   }
 
   const requirementIds = job.requirements.map((requirement) => requirement.id);
-  await prisma.$transaction((tx) =>
-    ensureLedger(tx, { workspaceId, jobId, candidateId }, requirementIds),
-  );
-  const before = await requireLedger(prisma, workspaceId, jobId, candidateId);
+  let before = existing;
+  // Only for a new ledger, or requirements added to the job since the last run.
+  if (before?.items.length !== requirementIds.length) {
+    await prisma.$transaction((tx) =>
+      ensureLedger(tx, { workspaceId, jobId, candidateId }, requirementIds),
+    );
+    before = await requireLedger(prisma, workspaceId, jobId, candidateId);
+  }
+  const { id: ledgerId, version } = before;
   const baseItems = new Map(before.items.map((item) => [item.requirementId, item]));
 
   // Outside any transaction, because a live model can take a minute.
@@ -160,11 +168,15 @@ export async function mapEvidence(
 
   await prisma.$transaction(async (tx) => {
     // A double click must not save every suggestion twice.
-    await lockFor(tx, `mapping:${before.id}`);
-    const earlier = await findLedgerProposals(tx, workspaceId, before.id, ["proposed", "rejected"]);
-    const references = await loadReferences(tx, workspaceId, [...earlier, ...before.items]);
+    await lockFor(tx, `mapping:${ledgerId}`);
+    const earlier = await findLedgerProposals(tx, workspaceId, ledgerId, ["proposed", "rejected"]);
+    const references = await loadReferences(tx, workspaceId, [...earlier, ...baseItems.values()]);
     const passages = (ids: string[]) => ids.map((id) => references.get(id)?.passage ?? id);
 
+    // Saved together at the end: one round trip per table, not per suggestion.
+    const newReferences: Prisma.SourceReferenceCreateManyInput[] = [];
+    const newProposals: Prisma.EvidenceChangeProposalCreateManyInput[] = [];
+    const events: NewAuditEvent[] = [];
     for (const suggestion of verified) {
       const item = baseItems.get(suggestion.requirementId);
       if (!item) continue;
@@ -189,37 +201,41 @@ export async function mapEvidence(
 
       const owner = { workspaceId, candidateId, requirementId: item.requirementId };
       const sources = suggestion.sources.map((source) => ({ ...source, ...owner, id: randomUUID() }));
-      await tx.sourceReference.createMany({ data: sources });
-      const { id } = await tx.evidenceChangeProposal.create({
-        data: {
-          ...owner,
-          ledgerId: before.id,
-          evidenceItemId: item.id,
-          baseRevision: item.revision,
-          baseLedgerVersion: before.version,
-          existingState: item.state,
-          proposedState: suggestion.state,
-          proposedSummary: suggestion.summary,
-          proposedHasConflict: suggestion.hasConflict,
-          proposedConflictExplanation: suggestion.conflictExplanation,
-          sourceReferenceIds: sources.map((source) => source.id),
-          reason: suggestion.reason,
-          origin: "RESUME_MAPPING",
-        },
+      const proposalId = randomUUID();
+      newReferences.push(...sources);
+      newProposals.push({
+        ...owner,
+        id: proposalId,
+        ledgerId,
+        evidenceItemId: item.id,
+        baseRevision: item.revision,
+        baseLedgerVersion: version,
+        existingState: item.state,
+        proposedState: suggestion.state,
+        proposedSummary: suggestion.summary,
+        proposedHasConflict: suggestion.hasConflict,
+        proposedConflictExplanation: suggestion.conflictExplanation,
+        sourceReferenceIds: sources.map((source) => source.id),
+        reason: suggestion.reason,
+        origin: "RESUME_MAPPING",
       });
-      await recordAudit(tx, context, {
+      events.push({
         action: "EVIDENCE_PROPOSED",
         entityType: "EVIDENCE_PROPOSAL",
-        entityId: id,
+        entityId: proposalId,
         summary: `Proposed changing evidence from ${item.state} to ${suggestion.state}`,
         agent: "evidence-mapping",
       });
     }
+    if (newProposals.length === 0) return;
+    await tx.sourceReference.createMany({ data: newReferences });
+    await tx.evidenceChangeProposal.createMany({ data: newProposals });
+    await recordAudit(tx, context, ...events);
   });
 
   const [ledger, proposals] = await Promise.all([
     getLedger(prisma, workspaceId, jobId, candidateId),
-    findLedgerProposals(prisma, workspaceId, before.id, ["proposed"]),
+    findLedgerProposals(prisma, workspaceId, ledgerId, ["proposed"]),
   ]);
   const references = await loadReferences(prisma, workspaceId, proposals);
   return { ledger, proposals: proposals.map((row) => toProposal(row, references)), discarded };

@@ -117,6 +117,7 @@ Resume Intelligence and Evidence Mapping have prompts, and mocks that apply word
 
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
 - The database connection is encrypted, but the server's identity is checked only when `DATABASE_CA_CERT` is set.
+- **Distance to the database matters.** Each request makes several database calls in a row. The development project is in Sydney, about 230 ms per call from India, so mapping takes 3 to 5 seconds even in mock mode. Host the API in the same region as its database.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
 - Scanned PDFs without a text layer are rejected. Reading them needs OCR, which is not planned.
 - Text from PDFs with columns or tables can come out in the wrong order, which makes quotes harder to match.

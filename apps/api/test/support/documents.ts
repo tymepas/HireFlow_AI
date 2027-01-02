@@ -51,7 +51,7 @@ export function buildDocx(paragraphs: string[], extra: Record<string, Uint8Array
     .join("");
   const part = (content: string) =>
     strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${content}`);
-  return zipSync({
+  const parts = {
     "[Content_Types].xml": part(
       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
     ),
@@ -62,5 +62,7 @@ export function buildDocx(paragraphs: string[], extra: Record<string, Uint8Array
       `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
     ),
     ...extra,
-  });
+  };
+  // A fixed date, so that the same text always gives the same file.
+  return zipSync(parts, { mtime: new Date(2027, 0, 2) });
 }

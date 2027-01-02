@@ -4,7 +4,7 @@ import type { Logger } from "pino";
 import { DocumentRejectedError, extractDocument, safeFileName } from "../documents/extract.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import type { UploadedFile } from "../middleware/upload.js";
-import { recordAudit, type AuditContext } from "../repositories/audit.repository.js";
+import { recordAudit, type AuditContext, type NewAuditEvent } from "../repositories/audit.repository.js";
 import {
   findCandidate,
   findCandidateByResume,
@@ -115,19 +115,24 @@ async function acceptFile(
           },
         },
       });
-      await recordAudit(tx, context, {
-        action: "CANDIDATE_CREATED",
-        entityType: "CANDIDATE",
-        entityId: candidateId,
-        summary: "Candidate created from an uploaded resume",
-      });
-      await recordAudit(tx, context, {
-        action: "DOCUMENT_UPLOADED",
-        entityType: "SOURCE_DOCUMENT",
-        entityId: documentId,
-        summary: "Resume uploaded",
-      });
-      await createLedger(tx, context, job, candidateId);
+      await createLedger(
+        tx,
+        context,
+        job,
+        candidateId,
+        {
+          action: "CANDIDATE_CREATED",
+          entityType: "CANDIDATE",
+          entityId: candidateId,
+          summary: "Candidate created from an uploaded resume",
+        },
+        {
+          action: "DOCUMENT_UPLOADED",
+          entityType: "SOURCE_DOCUMENT",
+          entityId: documentId,
+          summary: "Resume uploaded",
+        },
+      );
       const candidate = await findCandidate(tx, workspaceId, candidateId);
       if (!candidate) throw new Error("The new candidate could not be read");
       return candidate;
@@ -161,14 +166,14 @@ async function createLedger(
   context: AuditContext,
   job: JobWithRequirements,
   candidateId: string,
+  ...earlierEvents: NewAuditEvent[]
 ) {
-  const { ledgerId, created } = await ensureLedger(
+  const { ledgerId } = await ensureLedger(
     tx,
     { workspaceId: context.workspaceId, jobId: job.id, candidateId },
     job.requirements.map((requirement) => requirement.id),
   );
-  if (!created) return;
-  await recordAudit(tx, context, {
+  await recordAudit(tx, context, ...earlierEvents, {
     action: "LEDGER_CREATED",
     entityType: "EVIDENCE_LEDGER",
     entityId: ledgerId,

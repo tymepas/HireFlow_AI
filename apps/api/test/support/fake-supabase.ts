@@ -88,6 +88,11 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
   });
   app.post("/auth/v1/logout", (_req, res) => void res.status(204).end());
 
+  // Like a private bucket without policies: only the secret key gets in.
+  app.use("/storage/v1", (req, res, next) => {
+    if (req.get("apikey")?.startsWith("sb_secret_")) next();
+    else res.status(400).json({ statusCode: "404", error: "not_found", message: "Not found" });
+  });
   app.get("/storage/v1/bucket/:id", (req, res) => {
     if (req.params.id === BUCKET.id) res.json({ ...BUCKET, public: state.bucketPublic });
     else res.status(400).json({ statusCode: "404", error: "Not found", message: "Bucket not found" });

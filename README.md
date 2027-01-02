@@ -16,9 +16,9 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Area | State |
 | --- | --- |
 | Sign-in, workspaces and access checks | Working, tested on a Supabase development project |
-| Resume upload (PDF, DOCX, TXT) to private storage | Working in tests with a local stand-in for Supabase |
+| Resume upload (PDF, DOCX, TXT) to private storage | Working, tested on a Supabase development project |
 | Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live prompts are written but untested |
-| Evidence ledger, suggestions, approval and history | Working. Approval is also tested on Supabase |
+| Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
 | Candidate and evidence screens | Working. To be placed inside the application shell |
 | Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
 | Creating and analyzing jobs, interviews, reports, candidate queries, audit history screen | Not built. Their endpoints return `501` |
@@ -87,6 +87,7 @@ Run these from the repository root.
 | `npm run demo:job` | Adds the synthetic job to a workspace on a named development project |
 | `npm run demo:resumes` | Writes the synthetic resumes to `demo-resumes` |
 | `npm run ai:evaluate` | Runs the resume agents on the synthetic cases. Free in mock mode |
+| `npm run supabase:verify-resumes` | Tests the resume workflow on a development project, and keeps three synthetic candidates |
 | `npm run access:grant` | Gives a user access to a workspace. See [setup](docs/supabase-setup.md) |
 
 The `test:e2e` commands need a browser. To use the installed Microsoft Edge, run `$env:PLAYWRIGHT_CHANNEL = "msedge"` first. Otherwise run `npx playwright install chromium` once.
@@ -142,5 +143,6 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 - [Supabase setup](docs/supabase-setup.md): connecting a development project
 - [API contracts](docs/api-contracts.md): endpoints, errors and shared types
 - [Job requirements contract](docs/job-requirements-contract.md): what evidence mapping needs from the job feature
+- [Team handoff](docs/team-handoff.md): merge sequence, conflicts and who does what next
 - [AI evaluation plan](docs/ai-evaluation.md): cases, cost and targets for live testing
 - [Demo script](docs/demo-script.md): planned walkthrough

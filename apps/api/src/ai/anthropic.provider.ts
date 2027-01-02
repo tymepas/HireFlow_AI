@@ -3,7 +3,8 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { AppError } from "../utils/errors.js";
 import type { AiProvider, StructuredRequest, StructuredResult } from "./provider.js";
 
-const DEFAULT_MAX_TOKENS = 16_000;
+/** Includes the model's thinking, so it bounds the cost of a request. */
+export const DEFAULT_MAX_TOKENS = 16_000;
 const TIMEOUT_MS = 180_000;
 
 /** The part of the SDK this provider uses, so tests can replace it. */
@@ -21,9 +22,16 @@ export class AnthropicProvider implements AiProvider {
     private readonly client: MessagesClient,
   ) {}
 
-  static fromApiKey(apiKey: string, model: string): AnthropicProvider {
-    // The SDK retries rate limits, timeouts and server errors twice by default.
-    return new AnthropicProvider(model, new Anthropic({ apiKey, timeout: TIMEOUT_MS }));
+  /**
+   * The SDK retries rate limits, timeouts and server errors. A request that timed
+   * out may still be billed, so use maxRetries 0 where cost must be bounded.
+   */
+  static fromApiKey(
+    apiKey: string,
+    model: string,
+    { maxRetries = 2, timeoutMs = TIMEOUT_MS } = {},
+  ): AnthropicProvider {
+    return new AnthropicProvider(model, new Anthropic({ apiKey, maxRetries, timeout: timeoutMs }));
   }
 
   async generateStructured<T>(request: StructuredRequest<T>): Promise<StructuredResult<T>> {
