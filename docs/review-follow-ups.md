@@ -39,7 +39,7 @@ His review of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same da
 
 ## When #5 and #6 are updated
 
-#4 already contains #3. A trial merge of #4 into #5 and #6 conflicts in one file. #2 has the same conflicts with #3 as before.
+#4 already contains #3. A trial merge of #4 into #5 and #6 conflicts in one file. With #2, as it was on 2 January, `app/(app)/candidates/page.tsx` and `docs/auth.md` conflict. Keep the page from #3.
 
 | File | Resolution |
 | --- | --- |
