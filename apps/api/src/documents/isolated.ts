@@ -50,8 +50,9 @@ const WORKER = fileURLToPath(
   ),
 );
 
-function runWorker(job: ReaderJob): Promise<ReaderResult> {
-  return new Promise((resolve) => {
+/** Settles only after the process has ended, so that two can never run at once. */
+function runWorker(job: ReaderJob, signal?: AbortSignal): Promise<ReaderResult> {
+  return new Promise((resolve, reject) => {
     const child = fork(WORKER, [], {
       execArgv: [`--max-old-space-size=${job.maxHeapMegabytes}`],
       // Not the API's environment, which holds its keys. Windows needs SystemRoot.
@@ -60,32 +61,40 @@ function runWorker(job: ReaderJob): Promise<ReaderResult> {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     let started = false;
-    let result: ReaderResult | undefined;
+    /** The first outcome wins. Whatever happens while the process ends is ignored. */
+    let settle: (() => void) | undefined;
     let timer = setTimeout(() => stop("timed out"), START_TIMEOUT_MS);
 
-    const finish = (answer: ReaderResult) => {
-      if (result) return;
-      result = answer;
+    const finish = (outcome: () => void) => {
+      if (settle) return;
+      settle = outcome;
       clearTimeout(timer);
-      // Resolved by "exit", so the next document starts when this memory is free.
-      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) resolve(result);
+      signal?.removeEventListener("abort", cancel);
+      // Settled by "exit", so the next document starts when this memory is free.
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) settle();
       else child.kill("SIGKILL");
     };
+    const cancel = () => finish(() => reject(signal?.reason));
     /** Without an answer, the document is to blame only if the process had started. */
     const stop = (why: string) =>
-      finish(
-        started
-          ? { kind: "REFUSED", reason: "TOO_LONG", detail: `Reading ${why}` }
-          : { kind: "UNAVAILABLE", detail: `The document reader could not start: ${why}` },
+      finish(() =>
+        resolve(
+          started
+            ? { kind: "REFUSED", reason: "TOO_LONG", detail: `Reading ${why}` }
+            : { kind: "UNAVAILABLE", detail: `The document reader could not start: ${why}` },
+        ),
       );
+    signal?.addEventListener("abort", cancel, { once: true });
 
     child.on("error", (error) => stop(error.message));
-    child.on("exit", (code, signal) => {
-      stop(`stopped (${signal ?? code})`);
-      if (result) resolve(result);
+    child.on("exit", (code, killedBy) => {
+      stop(`stopped (${killedBy ?? code})`);
+      // Settling twice does nothing, when stop() already did it.
+      settle?.();
     });
     child.on("message", (message: ReaderAnswer) => {
-      if (message.kind !== "STARTED") return finish(message);
+      if (settle) return;
+      if (message.kind !== "STARTED") return finish(() => resolve(message));
       started = true;
       clearTimeout(timer);
       timer = setTimeout(() => stop("timed out"), job.timeoutMs);
@@ -96,27 +105,50 @@ function runWorker(job: ReaderJob): Promise<ReaderResult> {
   });
 }
 
-let previous: Promise<unknown> = Promise.resolve();
-let waiting = 0;
+let isReading = false;
+/** Each entry starts the reading of one waiting document. */
+const queue: (() => void)[] = [];
+
+/** Resolves when it is this document's turn. An aborted document leaves the queue at once. */
+function waitForTurn(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      signal?.removeEventListener("abort", leave);
+      resolve();
+    };
+    const leave = () => {
+      queue.splice(queue.indexOf(start), 1);
+      reject(signal?.reason);
+    };
+    queue.push(start);
+    signal?.addEventListener("abort", leave, { once: true });
+  });
+}
 
 /**
  * Takes the text out of a PDF or Word file in a separate process, where memory and
  * time can be limited. One document is read at a time, whatever its type, so that
- * several uploads cannot add up.
+ * several uploads cannot add up. Aborting the signal stops the process or gives up
+ * the place in the queue, and then throws the signal's reason.
  */
 export async function readIsolated(
   kind: IsolatedKind,
   bytes: Uint8Array,
-  limits: ReaderLimits = READER_LIMITS,
+  { limits = READER_LIMITS, signal }: { limits?: ReaderLimits; signal?: AbortSignal | undefined } = {},
 ): Promise<ReaderResult> {
-  // The one being read is counted too.
-  if (waiting > MAX_WAITING) return { kind: "UNAVAILABLE", detail: "Too many documents are waiting" };
-  waiting += 1;
-  const turn = previous.then(() => runWorker({ ...limits, kind, bytes }));
-  previous = turn.catch(() => undefined);
+  signal?.throwIfAborted();
+  if (!isReading) isReading = true;
+  else if (queue.length < MAX_WAITING) await waitForTurn(signal);
+  else return { kind: "UNAVAILABLE", detail: "Too many documents are waiting" };
+
   try {
-    return await turn;
+    // It can be aborted in the moment between its turn and its start.
+    signal?.throwIfAborted();
+    return await runWorker({ ...limits, kind, bytes }, signal);
   } finally {
-    waiting -= 1;
+    // The turn goes straight to the next one. Nobody can slip in between.
+    const next = queue.shift();
+    if (next) next();
+    else isReading = false;
   }
 }

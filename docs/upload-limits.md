@@ -33,6 +33,19 @@ Two memory limits are needed. Node.js can limit JavaScript objects, but decompre
 
 The other files in the request are not affected, and the API keeps answering.
 
+## When the client disconnects
+
+The upload is cancelled, so that nobody else waits for work that nobody wants:
+
+- A document that is being read is given up. Its process is stopped, and the next document starts only after that process has ended.
+- A waiting document leaves the queue at once, and the other files of the request are not started.
+- A file that was stored but not saved in the database yet is removed.
+- Files that were already saved stay. Uploading them again is safe, and reports `DUPLICATE`.
+
+`routes/endpoint.ts` gives every handler a `signal` for this. It follows the response, because a request also closes normally, as soon as its body has been read.
+
+A client that stays connected still has its turn. A document that needs the full 10 seconds makes the others wait for that long, and a request can hold several such documents. They take turns with other requests.
+
 ## Measured
 
 On Windows with Node.js 24, on 2 January 2027. Times include starting the reader. Linux will differ somewhat.

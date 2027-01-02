@@ -4,7 +4,7 @@ import {
   type AuthUser,
   type EndpointContract,
 } from "@hireflow/shared";
-import type { Request, Router } from "express";
+import type { Request, Response, Router } from "express";
 import type { z } from "zod";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { readUploadedFiles, type UploadedFile } from "../middleware/upload.js";
@@ -34,6 +34,8 @@ export interface EndpointContext<C extends EndpointContract> extends ValidatedIn
   workspaceId: C["access"] extends "workspace" ? string : undefined;
   /** Empty unless the contract is multipart. */
   files: UploadedFile[];
+  /** Aborted when the client disconnects before it has its answer. For long work only. */
+  signal: AbortSignal;
 }
 
 type Result<C extends EndpointContract> = C["response"] extends z.ZodType
@@ -69,6 +71,20 @@ async function authorize(req: Request, access: Access, backend: Backend | undefi
 }
 
 /**
+ * Aborted when the client goes away early. This watches the response, because the
+ * request also closes normally, as soon as its body has been read.
+ */
+function disconnectSignal(res: Response): AbortSignal {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableFinished) controller.abort(new Error("The client disconnected"));
+  };
+  if (res.closed) onClose();
+  else res.once("close", onClose);
+  return controller.signal;
+}
+
+/**
  * Mounts a handler for a shared contract. Access is checked first, then the input,
  * so an endpoint cannot be added without the protection its contract asks for.
  */
@@ -80,16 +96,25 @@ export function mountEndpoint<const C extends EndpointContract>(
 ): void {
   const method = contract.method.toLowerCase() as "get" | "post" | "patch" | "delete";
   router[method](contract.path, async (req, res) => {
+    const signal = disconnectSignal(res);
     const access = await authorize(req, contract.access, backend);
     const input = parseRequest(contract, req);
     // Only after the access check, so strangers cannot make the server read files.
     const files = contract.requestType === "multipart" ? await readUploadedFiles(req) : [];
-    const result = await handler({
-      ...input,
-      ...access,
-      files,
-      requestId: res.locals.requestId,
-    } as EndpointContext<C>);
+    let result: Result<C>;
+    try {
+      result = await handler({
+        ...input,
+        ...access,
+        files,
+        signal,
+        requestId: res.locals.requestId,
+      } as EndpointContext<C>);
+    } catch (error) {
+      // The work stopped because nobody is waiting for it. Any other error is real.
+      if (signal.aborted && error === signal.reason) return;
+      throw error;
+    }
 
     res.setHeader("Cache-Control", "no-store");
     res.status(contract.successStatus);

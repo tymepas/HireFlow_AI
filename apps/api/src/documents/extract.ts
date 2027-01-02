@@ -53,8 +53,12 @@ function detectType(fileName: string, bytes: Uint8Array): DocumentMimeType {
   return type;
 }
 
-async function readInIsolation(kind: IsolatedKind, bytes: Uint8Array): Promise<string> {
-  const result = await readIsolated(kind, bytes);
+async function readInIsolation(
+  kind: IsolatedKind,
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): Promise<string> {
+  const result = await readIsolated(kind, bytes, { signal });
   if (result.kind === "TEXT") {
     if (kind === "PDF" && result.text.trim() === "") throw new DocumentRejectedError("NO_TEXT");
     return result.text;
@@ -91,18 +95,22 @@ export interface ExtractedDocument {
   text: string;
 }
 
-/** Validates a file and returns its text, or throws DocumentRejectedError. */
+/**
+ * Validates a file and returns its text, or throws DocumentRejectedError. Throws
+ * the signal's reason when it is aborted first.
+ */
 export async function extractDocument(
   fileName: string,
   bytes: Uint8Array,
+  signal?: AbortSignal,
 ): Promise<ExtractedDocument> {
   if (bytes.byteLength === 0) throw new DocumentRejectedError("EMPTY");
   const mimeType = detectType(fileName, bytes);
   const raw =
     mimeType === "application/pdf"
-      ? await readInIsolation("PDF", bytes)
+      ? await readInIsolation("PDF", bytes, signal)
       : mimeType === DOCX_MIME_TYPE
-        ? await readInIsolation("DOCX", bytes)
+        ? await readInIsolation("DOCX", bytes, signal)
         : readPlainText(bytes);
   const text = tidy(raw, mimeType === "application/pdf");
   if (text === "") throw new DocumentRejectedError("EMPTY");
