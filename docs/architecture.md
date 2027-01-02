@@ -90,7 +90,7 @@ All four are contracts with fixed mock output today. In live mode the orchestrat
 ## Known limitations
 
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
-- The database connection is encrypted, but the server's identity is checked only when `DATABASE_CA_CERT` is set.
+- The database connection is always encrypted. In production, `DATABASE_CA_CERT` is required and the server's identity is verified. The application refuses to start if `verify-full` is requested without a certificate.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
 - Passage checks cover the text, not the page or section.
 - Scanned PDFs without a text layer need OCR, which is not planned.

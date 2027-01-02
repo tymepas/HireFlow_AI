@@ -42,7 +42,7 @@ export const EnvSchema = z
     }
     if (env.NODE_ENV === "production") {
       requireKeys(
-        ["DATABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"],
+        ["DATABASE_URL", "DATABASE_CA_CERT", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"],
         "Required in production",
       );
     }

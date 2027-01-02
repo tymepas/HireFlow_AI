@@ -43,14 +43,14 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 | `SUPABASE_URL` | `.env` | Project URL, such as `https://<ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | `.env` | **Settings > API Keys**: a secret key, starting with `sb_secret_` |
 | `DATABASE_URL` | `.env` | **Connect > Session pooler** (port 5432), with your database password |
-| `DATABASE_CA_CERT` | `.env`, optional | The SSL certificate in the database settings. See below |
+| `DATABASE_CA_CERT` | `.env`, **required in production** | The SSL certificate in the database settings. See below |
 | `NEXT_PUBLIC_SUPABASE_URL` | `apps/web/.env.local` | The same project URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `apps/web/.env.local` | **Settings > API Keys**: the publishable key, starting with `sb_publishable_` |
 
 - Use the new key formats. Supabase is retiring the older `anon` and `service_role` keys, which start with `eyJ`, in early 2027.
 - If the database password contains characters such as `@`, `#` or `/`, percent-encode them in `DATABASE_URL`.
 - The publishable key is meant to be public. The secret key and `DATABASE_URL` give full access, so they stay in the root `.env`. The web build stops if a secret key is used in a `NEXT_PUBLIC_` variable.
-- Database connections are always encrypted. To also verify that the server is Supabase, paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. Do this in production.
+- Database connections are always encrypted. In production, `DATABASE_CA_CERT` is required and the server verifies the Supabase certificate. Paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. The API refuses to start in production without it, and refuses any connection that requests `sslmode=verify-full` without a certificate.
 
 ## 5. Check the project before changing it
 
