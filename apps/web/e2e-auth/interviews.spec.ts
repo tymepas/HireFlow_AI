@@ -40,7 +40,7 @@ test("from an interview question to approved evidence, a follow-up and a report"
     .fill("Deployed two services to a managed Kubernetes cluster last year. Did not manage the cluster itself.");
   await question.getByRole("button", { name: "Save note" }).click();
   await question.getByRole("button", { name: "Find evidence in note" }).click();
-  await expect(question.getByText(/1 suggestion is waiting for your review/)).toBeVisible();
+  await expect(question.getByText(/Found 1 suggestion for you to review/)).toBeVisible();
   await question.getByRole("link", { name: "Review in the ledger" }).click();
 
   // The suggestion quotes the note, and the ledger still says missing.

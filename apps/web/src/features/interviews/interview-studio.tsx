@@ -232,7 +232,7 @@ function NoteItem({ note, studio }: { note: InterviewNote; studio: Studio }) {
       const text = [
         proposals.length === 0
           ? "No new suggestions from this note."
-          : `${proposals.length} ${proposals.length === 1 ? "suggestion is" : "suggestions are"} waiting for your review.`,
+          : `Found ${proposals.length} ${proposals.length === 1 ? "suggestion" : "suggestions"} for you to review.`,
         discarded > 0 && `${discarded} discarded, because a quoted passage could not be used.`,
       ]
         .filter(Boolean)
