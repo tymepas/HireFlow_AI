@@ -22,6 +22,21 @@ For Abhijit's job feature and JD Analyzer. Evidence mapping already reads jobs f
 
 The agent's output schema is `jdAnalyzerAgent.output` in `agents/contracts.ts`. Mapping uses `id`, `label`, `description` and `importance`.
 
-## Later: evidence from interview notes
+## Recording the approval
 
-`POST /interviews/:sessionId/evidence-proposals` is shared work. `evidenceMappingAgent` already accepts `notes`, and `verifySuggestions` checks quotes against them. What is missing is to load the notes, call the agent and save the result with the origin `INTERVIEW_UPDATE`, as `mapEvidence` does for resumes.
+**No endpoint moves a job from `DRAFT` to `READY` yet,** and there is no audit action for it. Agree on the endpoint first. It must run only when a recruiter asks for it, never as a result of the analysis.
+
+The audit action `JOB_REQUIREMENTS_APPROVED` needs a migration. All of this belongs in one pull request:
+
+1. **After #6 is merged,** add the value to `AuditAction` in `prisma/schema.prisma`.
+2. Add a migration of its own, with a timestamp **later than `20270102090000`**, such as `20270103090000_job_requirements_approved`. PostgreSQL cannot use a new enum value in the transaction that adds it, so do not combine it with anything that does.
+
+   ```sql
+   ALTER TYPE "AuditAction" ADD VALUE 'JOB_REQUIREMENTS_APPROVED' AFTER 'JOB_ANALYZED';
+   ```
+
+3. Add the value to `AuditActionSchema` in `packages/shared/src/schemas/audit.ts`. `prisma-enums.test.ts` fails if the two differ.
+4. Add its label to `apps/web/src/features/audit/audit-screen.tsx`. The web typecheck fails without it.
+5. Apply the migration to `hireflow-dev` **only after both developers agree,** and before running code that writes the action. `supabase:check` then expects 4 migrations, so correct "3 of 3" in the guides.
+
+Steps 1 to 4 were tried on 2 January in a separate clone with a local database, and the migration, enum, database and interview tests passed. They are not in any branch.

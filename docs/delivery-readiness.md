@@ -15,7 +15,7 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Turn notes into suggested evidence | Ready in mock mode | Garvit |
 | Evaluation report | Ready | Garvit |
 | Audit history screen | Ready | Garvit |
-| Application shell and design | Open as #2, not yet connected to sign-in | Abhijit |
+| Application shell and design | Open as #2, connected to sign-in. It needs [an update from `main`](team-handoff.md#updating-2) | Abhijit |
 
 ### If time runs out
 
@@ -26,10 +26,10 @@ The steps marked ready already tell a complete story, from resumes and sourced e
 ### Integration
 
 - [x] Ownership of the missing parts confirmed
-- [ ] #1 reviewed and merged
+- [x] #1, #3, #4 and #5 reviewed and merged
 - [x] Review findings H1 (paging) and H2 (database verification) on #1, confirmed fixed by Abhijit
 - [ ] M1 (migration history) and N1 (missing `NODE_ENV`), fixed in #6, which waits for review. **Both are needed before production**
-- [ ] #3, #4, #5, #6 and then #2 merged, as described in [team-handoff.md](team-handoff.md#merge-sequence)
+- [ ] #6 and then #2 merged, as described in [team-handoff.md](team-handoff.md#merge-sequence)
 - [ ] The [acceptance test](acceptance-test.md) passed on `main`, from a clean `npm ci`
 
 ### Production environment
