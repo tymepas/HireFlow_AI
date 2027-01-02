@@ -211,6 +211,24 @@ describe("what a sentence says about a skill", () => {
     expect(skillsIn("Skills\nNo experience with:\nKubernetes\nTerraform\nExperience\nBuilt APIs in Python.")).toEqual(["Python"]);
   });
 
+  it("does not join N/A with the line below it, as if its A were an article", () => {
+    const text = "Asha Example\n\nSkills\nDocker: N/A\nKubernetes: 5 years";
+    expect(skillsIn(text)).toEqual(["Kubernetes"]);
+    expect(evidenceFor("Kubernetes", text)).toMatchObject({
+      state: "supported",
+      sources: [{ passage: "Kubernetes: 5 years" }],
+    });
+    expect(evidenceFor("Docker", text)).toMatchObject({
+      state: "unclear",
+      summary: "The documents say that the candidate has not done this.",
+    });
+    // These lines really do go on.
+    for (const unfinished of ["Has no experience as a\nKubernetes engineer.", "No experience with Docker and/or\nKubernetes."]) {
+      expect(skillsIn(resume(unfinished)), unfinished).toEqual([]);
+      expect(stateOf("Kubernetes", resume(unfinished)), unfinished).toBe("unclear");
+    }
+  });
+
   it("does not let one bullet change the next", () => {
     expect(skillsIn("Experience\n- No experience with\n- Kubernetes in production")).toEqual(["Kubernetes"]);
   });

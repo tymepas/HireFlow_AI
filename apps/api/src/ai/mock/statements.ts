@@ -248,7 +248,7 @@ function findListTitles(lines: Line[]): (ListTitle | undefined)[] {
 }
 
 const LAST_WORD_IS_OPEN =
-  /(?:,|\b(?:a|an|and|any|experience|for|in|knowledge|no|not|of|on|or|professional|production|the|to|used|using|with|without))$/i;
+  /(?:,|\b(?:(?<!\/)a|an|and|any|experience|for|in|knowledge|no|not|of|on|or|professional|production|the|to|used|using|with|without))$/i;
 /** A PDF breaks a sentence at the page edge. The cue may be on the other line. */
 const continues = (text: string) =>
   !/[.!?:;]$/.test(text) && (text.length >= 60 || LAST_WORD_IS_OPEN.test(text));
