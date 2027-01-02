@@ -40,7 +40,7 @@ export async function startTestDatabase() {
   await server.start();
   const databaseUrl = `postgresql://postgres@${server.getServerConn()}/postgres`;
   // PGlite serves one connection at a time.
-  const prisma = createPrismaClient(databaseUrl, { maxConnections: 1 });
+  const prisma = createPrismaClient(databaseUrl, { maxConnections: 1, nodeEnv: "test" });
   return {
     db,
     prisma,

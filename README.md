@@ -107,7 +107,7 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 | Web settings | `apps/web/.env.local` | Vercel environment variables |
 
 - `AI_MODE=mock` is the default and costs nothing. `AI_MODE=live` needs `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
-- With `NODE_ENV=production`, the API refuses to start without `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+- With `NODE_ENV=production`, the API refuses to start without `DATABASE_URL`, `DATABASE_CA_CERT`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 - Never share keys between developers or reuse a development key in production.
 - Anything named `NEXT_PUBLIC_` is visible to every visitor.
 
