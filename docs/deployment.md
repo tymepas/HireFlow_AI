@@ -1,10 +1,10 @@
 # Production setup
 
-How to put HireFlow online: the database and sign-in on Supabase, the API on Render and the website on Vercel. **Nothing has been deployed yet.** Settings were checked against the official Supabase, Render and Vercel documentation on 2 January 2027.
+How to put HireFlow online: the database and sign-in on Supabase, the API on Render and the website on Vercel. **Nothing has been deployed yet.** Abhijit owns production: the projects, their settings, the migrations and the test after deployment. Settings were checked against the official Supabase, Render and Vercel documentation on 2 January 2027.
 
 Everything here fits the free plans. Use synthetic data only, and keep `AI_MODE=mock`: there is no rate limit, so in live mode anyone who is signed in could spend money.
 
-**Before you start:** the code must be on `main`. Follow the [merge sequence](team-handoff.md#merge-sequence) first.
+**Before you start:** the code must be on `main`. Follow the [merge sequence](team-handoff.md#merge-sequence) first. **It must include #6,** the release hardening.
 
 ## 1. Supabase
 
@@ -34,7 +34,7 @@ npm ci
 npm run prepare:packages
 ```
 
-Create `.env` in that folder. **Leave out `NODE_ENV`:** `demo:job` refuses to run in production mode, and without it migrations still require the certificate.
+Create `.env` in that folder. **Leave out `NODE_ENV`, and do not copy `.env.example`,** which says `development`. Without `NODE_ENV`, every command insists on the certificate, and `demo:job` still works. It refuses to run in production mode.
 
 ```dotenv
 SUPABASE_URL=https://<prod-ref>.supabase.co
@@ -53,7 +53,7 @@ Percent-encode characters such as `@`, `#` or `/` in the password.
 npm run supabase:check
 ```
 
-Every line must say `PASS`, and the database must be empty. The text mentions your development project: here, the reference must be the **production** one.
+Every line must say `PASS`, including **The Data API is off**, and the database must be empty. The text mentions your development project: here, the reference must be the **production** one.
 
 **Stop and get approval before the next command.** It changes the production database.
 
@@ -61,7 +61,13 @@ Every line must say `PASS`, and the database must be empty. The text mentions yo
 npm run db:migrate:deploy -w @hireflow/api
 ```
 
-Run `npm run supabase:check` again. It should report `2 of 2 migrations are applied`.
+Run `npm run supabase:check` again. Every line must say `PASS`, and these three matter most:
+
+- `3 of 3 migrations are applied`
+- `Row level security is on for every table`
+- `The public API roles have no access to the migration history`
+
+The third migration, `protect_migration_history`, closes Prisma's own history table. Supabase otherwise gives the public roles every privilege on it.
 
 ## 4. API on Render
 
@@ -94,6 +100,7 @@ DATABASE_CA_CERT="-----BEGIN CERTIFICATE-----
 -----END CERTIFICATE-----"
 ```
 
+- Set `NODE_ENV` yourself, although Render also sets it. If it is ever missing, the API still refuses to connect without the certificate.
 - Do not set `PORT`. Render sets it.
 - Do not add an Anthropic key. Mock mode does not use one.
 - `CORS_ORIGINS` is corrected in step 6, once the real website address is known.
@@ -175,10 +182,11 @@ Do not run the `supabase:verify-*` commands here. They are for the development p
 | Problem | Likely cause |
 | --- | --- |
 | The API does not start, and the log names variables | Those settings are missing or wrong. The log never shows their values |
+| `DATABASE_CA_CERT is required` | The certificate is missing. Add it. Do not set `NODE_ENV` to `development` to get past this |
 | The website says it could not reach the API | Render is waking up, `CORS_ORIGINS` is not exact, or `NEXT_PUBLIC_API_URL` was wrong when the site was built |
 | Health works, but signing in ends with an error | The database password, the certificate or the signing key. Run `npm run supabase:check` in `HireFlow_prod` |
 | "No workspace" after signing in | Run `access:grant` for that user |
-| A new version is broken | Roll back to the previous deployment in Render or Vercel. There is no migration to undo |
+| A new version is broken | Roll back to the previous deployment in Render or Vercel. The migrations so far only add to the database, so an earlier version still works with it |
 
 If deployment does not work in time, submit the recorded demo from a local run.
 
@@ -190,5 +198,6 @@ On 2 January 2027, on a clean clone of the interview branch with Node.js 24:
 - The built API starts with these variables, refuses to start when one is missing, and answers only the exact `CORS_ORIGINS` address.
 - Supabase's pooler for `hireflow-dev` is trusted with its root certificate, and refused under another host name or without it.
 - The migration, `access:grant` and `demo:job` commands work from a separate folder, against a local database.
+- All three migrations apply to a new database, and the third applies alone to one that has the first two. Afterwards the public roles cannot read or change the history, and Prisma still can.
 
 Not checked, because nothing has been created: the Render and Vercel builds themselves, and speed on the free plans.

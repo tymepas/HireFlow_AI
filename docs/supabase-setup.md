@@ -9,7 +9,7 @@ Everything here fits the free plan. Use synthetic data only.
 1. In the [dashboard](https://supabase.com/dashboard), choose **New project** and name it `hireflow-dev`.
 2. Generate a strong database password and save it in a password manager. Supabase does not show it again.
 3. Pick a region near you.
-4. If you are offered the **Data API**, turn it off. HireFlow does not use it. You can also do this later in the Data API settings. Row level security is on for every table as a second layer.
+4. If you are offered the **Data API**, turn it off. HireFlow does not use it. In an existing project, open **Integrations > Data API** and turn off **Enable Data API**. Row level security is on for every table as a second layer.
 
 ## 2. Configure sign-in
 
@@ -40,6 +40,7 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 
 | Variable | File | Where to find it |
 | --- | --- | --- |
+| `NODE_ENV` | `.env` | `development`. Already in `.env.example` |
 | `SUPABASE_URL` | `.env` | Project URL, such as `https://<ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | `.env` | **Settings > API Keys**: a secret key, starting with `sb_secret_` |
 | `DATABASE_URL` | `.env` | **Connect > Session pooler** (port 5432), with your database password |
@@ -50,7 +51,7 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 - Use the new key formats. Supabase is retiring the older `anon` and `service_role` keys, which start with `eyJ`, in early 2027.
 - If the database password contains characters such as `@`, `#` or `/`, percent-encode them in `DATABASE_URL`.
 - The publishable key is meant to be public. The secret key and `DATABASE_URL` give full access, so they stay in the root `.env`. The web build stops if a secret key is used in a `NEXT_PUBLIC_` variable.
-- Connections to a remote database are always encrypted. To also verify that the server is Supabase, paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. Production requires it, and so does a `DATABASE_URL` that asks for verification, such as `sslmode=verify-full`. Without it, nothing connects.
+- Connections to a remote database are always encrypted. To also verify that the server is Supabase, paste the certificate into `DATABASE_CA_CERT` in double quotes, including its `BEGIN` and `END` lines. It is optional only when `NODE_ENV` is `development` or `test`. If `NODE_ENV` is missing, the API, the scripts and the migration commands all refuse to connect without it.
 
 ## 5. Check the project before changing it
 
@@ -74,7 +75,7 @@ Only do this after step 5 passes and you have agreed that this is the right data
 npm run db:migrate:deploy -w @hireflow/api
 ```
 
-Migration commands refuse a remote database without `DATABASE_CA_CERT`, in case it is production. For a development project you can instead allow an unverified server, in this terminal only, with `$env:NODE_ENV = "development"`.
+This needs `NODE_ENV=development` in `.env`, or `DATABASE_CA_CERT`. Without either, the command refuses to connect, in case the database is production.
 
 ## 7. Give people access
 
@@ -143,7 +144,7 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 
 | Check | Result |
 | --- | --- |
-| `supabase:check` | All passed |
+| `supabase:check` | All passed, before the checks for the Data API and the migration history were added. See [below](#still-to-do-on-the-development-project) |
 | `supabase:verify-review` | 28 of 28 passed |
 | `supabase:verify-resumes` | 33 of 33 passed |
 | `supabase:verify-queries` | 24 of 24 passed |
@@ -152,3 +153,12 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 No approved entry was unclear or conflicting at the time, and there was one workspace and one job. Those cases are covered by the automated tests only.
 
 Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events. The interview check then added one interview with its questions and note, one more approved suggestion and one report.
+
+### Still to do on the development project
+
+Found on 2 January 2027 with read-only queries. Nothing was changed.
+
+- [ ] **The Data API is on.** It answers requests that use the public key. Row level security keeps every result empty, but it should be off.
+- [ ] **The `protect_migration_history` migration is not applied.** The public API roles still hold privileges on `_prisma_migrations`. Row level security is on for it only because this project has Supabase's automatic setting, which a new project may not have.
+
+Until both are done, `supabase:check` reports them as `FAIL`.

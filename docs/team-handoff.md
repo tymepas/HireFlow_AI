@@ -4,7 +4,7 @@ Status on 2 January 2027. The deadline is 3 January, 11:59 PM IST.
 
 ## Merge sequence
 
-**Order: #1, #3, #4, #5, then #2.** #3, #4 and #5 each contain the one before. #2 comes last so that Abhijit resolves its five conflicts once, and so that a late #2 does not hold up a working product on `main`.
+**Order: #1, #3, #4, #5, #6, then #2.** #3 to #6 each contain the one before. #2 comes last so that Abhijit resolves its five conflicts once, and so that a late #2 does not hold up a working product on `main`.
 
 The rules on `main`, for everyone and without exceptions: a pull request, one approval from the other developer, a passing `verify` check, resolved conversations and an up-to-date branch. Only merge commits are allowed.
 
@@ -18,9 +18,10 @@ The rules on `main`, for everyone and without exceptions: a pull request, one ap
 | 4 | Abhijit, then Garvit | Approve #3. Merge it with `gh pr merge 3 --merge` |
 | 5 | Both | The same for [#4](https://github.com/tymepas/HireFlow_AI/pull/4), from `feature/garvit-candidate-queries` |
 | 6 | Both | The same for [#5](https://github.com/tymepas/HireFlow_AI/pull/5), from `feature/garvit-interview-studio` |
-| 7 | Garvit | Run the [acceptance test](acceptance-test.md) on `main`. It can be deployed from here on |
-| 8 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the [conflicts](#conflicts) and [connect the shell](#connecting-the-shell-to-sign-in-in-2). Run `npm run test:e2e` and `npm run test:e2e:auth`, because CI does not |
-| 9 | Garvit, then Abhijit | Approve #2, then merge it with a merge commit |
+| 7 | Both | The same for [#6](https://github.com/tymepas/HireFlow_AI/pull/6), the release hardening, from `feature/garvit-release-hardening`. **It has a migration** |
+| 8 | Garvit | Run the [acceptance test](acceptance-test.md) on `main`. Abhijit can [deploy it](deployment.md) from here on |
+| 9 | Abhijit | Merge `main` into [#2](https://github.com/tymepas/HireFlow_AI/pull/2), resolve the [conflicts](#conflicts) and [connect the shell](#connecting-the-shell-to-sign-in-in-2). Run `npm run test:e2e` and `npm run test:e2e:auth`, because CI does not |
+| 10 | Garvit, then Abhijit | Approve #2, then merge it with a merge commit |
 
 To update #3 after #1 is merged. Change the base first, because the push is what starts CI:
 
@@ -59,10 +60,10 @@ gh pr ready 3
 There should be no conflicts, because `main` then holds only what the branch already contains. If there is one, stop and find out why.
 
 - Never squash, rebase or force-push these branches. The later ones would conflict.
-- Keep every branch until all five are merged. Deleting a parent early can close the pull request that targets it.
+- Keep every branch until all six are merged. Deleting a parent early can close the pull request that targets it.
 - If `main` moves while a pull request waits, update it and ask for the approval again.
 
-**If there is time for only one review:** #5 contains all of #1, #3 and #4. Change its base to `main`, mark it ready, and get one approval for everything. The history stays the same, but it is one very large review. Close #3 and #4 afterwards with a note if GitHub leaves them open.
+**If there is time for only one review:** #6 contains all of #1, #3, #4 and #5. Change its base to `main`, mark it ready, and get one approval for everything. The history stays the same, but it is one very large review. Close #3, #4 and #5 afterwards with a note if GitHub leaves them open.
 
 ## Answers to the questions on #2
 
