@@ -15,17 +15,25 @@ function normalize(text: string): { value: string; offsets: number[] } {
   let value = "";
   const offsets: number[] = [];
   let offset = 0;
+  // Spaces at the start are dropped too. Looking at `value` itself here would be slow.
+  let afterSpace = true;
   for (const character of text) {
-    const mapped = character
-      .normalize("NFKC")
-      .replace(/[\u2018\u2019]/g, "'")
-      .replace(/[\u201c\u201d]/g, '"')
-      .replace(/[\u2010-\u2015\u2212]/g, "-")
-      .replace(/\s+/g, " ")
-      .toLowerCase();
+    const code = character.charCodeAt(0);
+    // Plain ASCII needs none of the work below, and it is most of every document.
+    const mapped =
+      code > 32 && code < 127
+        ? character.toLowerCase()
+        : character
+            .normalize("NFKC")
+            .replace(/[\u2018\u2019]/g, "'")
+            .replace(/[\u201c\u201d]/g, '"')
+            .replace(/[\u2010-\u2015\u2212]/g, "-")
+            .replace(/\s+/g, " ")
+            .toLowerCase();
     for (const unit of mapped) {
-      if (!(unit === " " && (value === "" || value.endsWith(" ")))) {
+      if (!(unit === " " && afterSpace)) {
         value += unit;
+        afterSpace = unit === " ";
         for (let i = 0; i < unit.length; i += 1) offsets.push(offset);
       }
     }
