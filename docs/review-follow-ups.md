@@ -1,14 +1,12 @@
 # Review follow-ups
 
-From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 2 January 2027. The four demo blockers are fixed in #3: broken uploads, Word files that use too much memory, long resumes in mock mode, and denied or misread skills. Everything below is **known and not fixed**.
+From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 2 January 2027. The four demo blockers are fixed in #3: broken uploads, Word files that use too much memory, long resumes in mock mode, and denied or misread skills. So is the same risk in PDF files. Everything below is **known and not fixed**.
 
-## Decide before a public deployment
+## Before a public deployment
 
-| Finding | What was measured, in mock mode |
+| Finding | Why it matters |
 | --- | --- |
-| **PDF files have no time or memory limit** | PDFs are read inside the API process. A hostile 204 KB file stopped the API from answering anyone for 12 seconds. A 408 KB file took its memory to 523 MB, which is more than a 512 MB server has. Only signed-in workspace members can upload |
-
-Suggested fix: read PDFs in a separate process with limits, as Word files are now. Until then, give accounts only to people you trust with the server.
+| The number of simultaneous uploads is not limited | Each upload request can hold 51 MB in the API until its files are saved. Only signed-in workspace members can upload. See [the memory the server needs](upload-limits.md#memory-the-server-needs) |
 
 ## Before live AI is enabled
 

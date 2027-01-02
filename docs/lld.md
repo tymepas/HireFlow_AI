@@ -147,6 +147,6 @@ Until the endpoint exists, build the UI with fixtures such as `jobDetailFixture`
 | Prisma 7.10, not 8 | The Prisma 8 command-line tool has no matching `@prisma/client` release |
 | ESLint 10 without `eslint-config-next` | That package needs plugins that do not support ESLint 10, and ESLint 9 is no longer supported. The Next.js and React Hooks rules are enabled directly. Accessibility lint rules are not |
 | `overrides` for `effect` and `mysql2` | Patched versions of packages used by the Prisma command-line tool. Remove them when Prisma updates |
-| `unpdf` and `mammoth` for text | PDF text by page, and Word text by paragraph, without native dependencies. Word files are read in a separate process with [limits](upload-limits.md) |
+| `unpdf` and `mammoth` for text | PDF text by page, and Word text by paragraph, without native dependencies. Both run in a separate process with [limits](upload-limits.md) |
 | `busboy` for uploads | One file over the limit does not fail the others |
 | PGlite in tests | Real PostgreSQL behaviour without Docker or a shared database |

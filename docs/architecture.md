@@ -76,7 +76,7 @@ flowchart TD
 Upload, reading and mapping are separate requests. A slow or failed model call never loses a file, and each step can be repeated safely:
 
 - A file that cannot be saved leaves nothing behind in storage or the database. Neither does an upload that is cut short.
-- Word files are read in a separate process with little memory. See the [upload limits](upload-limits.md).
+- PDF and Word files are read in a separate process with little memory. See the [upload limits](upload-limits.md).
 - The same file is not added twice. Uploaded for another job, it reuses the candidate.
 - A failed or abandoned reading can be started again. Two at once cannot run.
 - Mapping again does not repeat a suggestion that is approved, waiting or rejected, unless the evidence has changed since.

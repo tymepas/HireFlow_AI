@@ -3,20 +3,58 @@
 | Limit | Value | Where |
 | --- | --- | --- |
 | Files in one request, and the size of each | 10, and 5 MB | `middleware/upload.ts` |
-| Text taken from any file | 60,000 characters | `documents/extract.ts` |
-| PDF pages | 30 | `documents/extract.ts` |
-| Word: XML after decompression, all opened parts together | 4 MB | `documents/docx.ts` |
-| Word: tags and attributes in one part | 100,000 | `documents/docx.ts` |
-| Word: JavaScript memory of the separate process | 128 MB | `documents/docx.ts` |
-| Word: reading time, after which the process is killed | 10 seconds | `documents/docx.ts` |
-| Word: documents read at the same time | 1 | `documents/docx.ts` |
+| Text taken from any file | 60,000 characters | `documents/isolated.ts` |
+| PDF: pages | 30 | `documents/isolated.ts` |
+| Word: XML after decompression, all opened parts together | 4 MB | `documents/isolated.ts` |
+| Word: tags and attributes in one part | 100,000 | `documents/isolated.ts` |
+| Reader: total memory of the process | 300 MB | `documents/isolated.ts` |
+| Reader: JavaScript objects, as part of that total | 128 MB | `documents/isolated.ts` |
+| Reader: time for one document | 10 seconds | `documents/isolated.ts` |
+| Reader: documents read at once, PDF and Word together | 1 | `documents/isolated.ts` |
+| Reader: documents waiting | 8 | `documents/isolated.ts` |
 
 **A broken upload is refused as a whole.** When a request is malformed, cut short or aborted, nothing from it is saved, and the client gets `400 VALIDATION_ERROR` if it is still there.
 
-**Word files are read in a separate process** (`documents/docx-worker.ts`), which cannot see the API's settings or keys. Only the main text and its links are opened. Images, styles, headers and macros never are. Sizes written in the archive are ignored: decompression stops when the real output reaches the limit. A DOCTYPE is refused.
+## The reader
 
-The markup limit matters most. Each tag costs hundreds of bytes of memory, so a 7 KB file with 690,000 empty paragraphs once needed 1 GB. Measured on Windows, a normal file now needs about 65 MB in total, a resume of 6,000 separately formatted words 186 MB, and the worst file within the limits 278 MB. **Leave about 300 MB free beside the API.**
+**PDF and Word files are read in a separate process** (`documents/document-worker.ts`), started for one document and stopped after it. It cannot see the API's settings or keys. Text files need no reader.
 
-A file over a limit is rejected as `TOO_LONG`, and a damaged one as `CORRUPTED`. If the separate process cannot start at all, the request fails with a 500, because the document is not to blame.
+Two memory limits are needed. Node.js can limit JavaScript objects, but decompressed data is not part of that limit. So a second thread in the reader checks the total every 10 milliseconds and stops the process. It is a check, not a wall: memory can pass the limit for a moment. In the tests below it did not.
 
-PDF files have no such process yet. See [review follow-ups](review-follow-ups.md).
+**Word:** only the main text and its links are opened. Images, styles, headers and macros never are. Sizes written in the archive are ignored: decompression stops when the real output reaches the limit. A DOCTYPE is refused. Tags have their own limit because each one costs hundreds of bytes.
+
+**PDF:** pages are read one at a time, and reading stops at the first page with too much text.
+
+| What happened | Result for that file |
+| --- | --- |
+| Over a limit, or the reader was stopped | `TOO_LONG` |
+| Damaged, or password-protected | `CORRUPTED`, or `ENCRYPTED` |
+| Too many documents waiting, or the reader could not start | `BUSY`. Trying again can work. The server log says why |
+
+The other files in the request are not affected, and the API keeps answering.
+
+## Measured
+
+On Windows with Node.js 24, on 2 January 2027. Times include starting the reader. Linux will differ somewhat.
+
+| File | Result | Time | Reader, total memory | Longest pause in the API |
+| --- | --- | --- | --- | --- |
+| PDF, 1 page | Read | 0.2 s | 79 MB | 19 ms |
+| PDF, 30 full pages | Read | 0.2 s | 87 MB | 18 ms |
+| PDF, 5 MB, mostly not text | Read | 0.3 s | 110 MB | 18 ms |
+| Word, ordinary | Read | 0.4 s | 76 MB | 16 ms |
+| Hostile PDF, 204 KB with 100 MB of text inside | `TOO_LONG` | 10 s | Under the limit | 26 ms. It was 11.5 seconds before |
+| Hostile PDF, 408 KB with 200 MB of drawing inside | `TOO_LONG` | 0.8 s | Stopped at 299 MB | 18 ms |
+
+## Memory the server needs
+
+| Part | Memory |
+| --- | --- |
+| The API when idle | About 100 MB. Measured at 95 MB without a database connection |
+| The reader, at most one | Up to 300 MB |
+| Each upload request in progress | Up to 51 MB, because files are held in memory until they are saved |
+
+- **512 MB is the minimum.** It is enough for a demo where one person uploads at a time.
+- **Use 1 GB when several people upload at once.** The number of simultaneous upload requests is not limited.
+
+If the server has less, lower `maxTotalMegabytes`. Ordinary resumes need about 110 MB.
