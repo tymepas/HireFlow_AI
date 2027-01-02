@@ -45,6 +45,12 @@ His reviews of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same d
 
 ## When #6 and #2 are updated
 
-#3 and #4 are in `main`, and #5 contains both. In #5, `ai/mock/evidence-mapping.ts` was the only conflict. Notes are now read with the same rules as resumes (`readStatements` and `readStandings`), and `HEDGED` and `DENIED` are gone. When #6 is updated, keep this version: #6 does not change the file itself.
+#3 and #4 are in `main`, and #5 contains both. In #5, `ai/mock/evidence-mapping.ts` was the only conflict. Notes are now read with the same rules as resumes (`readStatements` and `readStandings`), and `HEDGED` and `DENIED` are gone.
 
-With #2, as it was on 2 January, `app/(app)/candidates/page.tsx` and `docs/auth.md` conflict. Keep the page from #3.
+Trial merges of #5 into both, on 2 January:
+
+| With | File | Resolution |
+| --- | --- | --- |
+| #6 | `apps/api/test/support/fake-supabase.ts` | Keep both new fields of `state`: `afterStore` and `dataApi` |
+| #2 | `app/(app)/candidates/page.tsx`, `interviews/page.tsx` and `reports/page.tsx` | Keep the pages from #3 and #5. They replace the placeholders |
+| #2 | `docs/auth.md` | Keep the paragraph about `<RequireWorkspace>` from `main` |
