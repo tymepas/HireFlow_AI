@@ -23,7 +23,12 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
   const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256", use: "sig" };
   const refreshTokens = new Map<string, FakeUser>();
   const files = new Map<string, { bytes: Buffer; type: string }>();
-  const state = { keysAvailable: true, bucketPublic: false, storageAvailable: true };
+  const state = {
+    keysAvailable: true,
+    bucketPublic: false,
+    storageAvailable: true,
+    dataApi: { status: 200, body: {} as object },
+  };
   let url = "";
 
   const signToken = (claims: JWTPayload = {}, { expiresIn = "1h", key = privateKey } = {}) =>
@@ -67,6 +72,9 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
     else next();
   });
 
+  app.get("/rest/v1/", (_req, res) => {
+    res.status(state.dataApi.status).json(state.dataApi.body);
+  });
   app.get("/auth/v1/.well-known/jwks.json", (_req, res) => {
     if (state.keysAvailable) res.json({ keys: [jwk] });
     else res.status(503).end();

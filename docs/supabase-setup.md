@@ -62,7 +62,7 @@ npm run supabase:check
 This only reads, and prints no secrets. Confirm that:
 
 - the project reference on the first line is your **development** project
-- every line says `PASS`
+- no line says `FAIL`. The Data API line says `INCONCLUSIVE` at best, so check in the dashboard that **Enable Data API** is off
 - it reports that the database is empty
 
 If it says the tables were not created by HireFlow, stop. You may be connected to the wrong project.
@@ -89,7 +89,7 @@ Run it once for each person. The first run creates the workspace. To remove some
 
 ## 8. Try it
 
-1. Run `npm run supabase:check` again. Everything should pass.
+1. Run `npm run supabase:check` again. Nothing should fail.
 2. Run `npm run dev` and open <http://localhost:3000/sign-in>.
 3. Sign in. You should see your email address and workspace.
 4. To try the resume workflow, follow the steps in the [README](../README.md#try-the-resume-workflow).
@@ -144,7 +144,7 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 
 | Check | Result |
 | --- | --- |
-| `supabase:check` | All passed, before the checks for the Data API and the migration history were added. See [below](#still-to-do-on-the-development-project) |
+| `supabase:check` | 9 passed, and the Data API was inconclusive. See [below](#migration-history-and-the-data-api) |
 | `supabase:verify-review` | 28 of 28 passed |
 | `supabase:verify-resumes` | 33 of 33 passed |
 | `supabase:verify-queries` | 24 of 24 passed |
@@ -154,11 +154,8 @@ No approved entry was unclear or conflicting at the time, and there was one work
 
 Kept in the `northwind-demo` workspace: the synthetic job, three synthetic candidates with their files, 16 source passages, 12 suggestions (one approved, one rejected, ten open) and the audit events. The interview check then added one interview with its questions and note, one more approved suggestion and one report.
 
-### Still to do on the development project
+### Migration history and the Data API
 
-Found on 2 January 2027 with read-only queries. Nothing was changed.
+On 2 January 2027, `protect_migration_history` was applied to the development project with Garvit's approval. The public API roles lost all access to Prisma's history table, and every record stayed the same.
 
-- [ ] **The Data API is on.** It answers requests that use the public key. Row level security keeps every result empty, but it should be off.
-- [ ] **The `protect_migration_history` migration is not applied.** The public API roles still hold privileges on `_prisma_migrations`. Row level security is on for it only because this project has Supabase's automatic setting, which a new project may not have.
-
-Until both are done, `supabase:check` reports them as `FAIL`.
+The Data API was on earlier that day. It has since stopped serving requests, but its answer does not prove that the setting is off, so `supabase:check` says `INCONCLUSIVE`. **Confirm it in the dashboard,** under **Integrations > Data API**.

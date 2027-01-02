@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { readDataApi } from "../scripts/data-api.js";
 import { runInterviewCheck } from "../scripts/interview-check.js";
 import { runQueryCheck } from "../scripts/query-check.js";
 import { runResumeCheck } from "../scripts/resume-check.js";
@@ -26,6 +27,30 @@ describe("project references", () => {
       REF,
     );
     expect(projectRefFromDatabaseUrl("postgresql://postgres:pw@localhost/postgres")).toBeNull();
+  });
+});
+
+describe("what an answer from the Data API proves", () => {
+  it.each([
+    ["a normal answer", 200, {}],
+    ["a missing table", 404, { code: "PGRST205" }],
+    ["a schema that is not exposed", 406, { code: "PGRST106" }],
+  ])("is on, after %s", (_name, status, body) => {
+    expect(readDataApi({ status, body }).isOn).toBe(true);
+  });
+
+  it.each([
+    ["the answer seen when it is off", 503, { code: "PGRST002" }],
+    ["a wrong key", 401, { message: "Invalid API key" }],
+    ["a refusal", 403, null],
+    ["a gateway error", 502, null],
+    ["an unknown address", 404, { message: "no Route matched" }],
+  ])("is nothing certain, after %s", (_name, status, body) => {
+    expect(readDataApi({ status, body }).isOn).toBe(false);
+  });
+
+  it("is nothing certain when it does not answer", () => {
+    expect(readDataApi(null)).toEqual({ isOn: false, detail: "It did not answer" });
   });
 });
 
@@ -98,6 +123,21 @@ describe("with the local stand-in", () => {
     expect(stdout).toContain("FAIL  The tables were not created by HireFlow");
     expect(stdout).not.toContain("sb_secret_test");
     expect(stdout).not.toContain(database.databaseUrl);
+  }, 30_000);
+
+  it("never reports that the Data API is off without proof", async () => {
+    const answers: [number, object, string][] = [
+      [200, {}, "FAIL  The Data API is on. It answered 200"],
+      [401, { message: "Invalid API key" }, "INCONCLUSIVE  Whether the Data API is off. It answered 401,"],
+      [500, {}, "INCONCLUSIVE  Whether the Data API is off. It answered 500,"],
+      [503, { code: "PGRST002" }, "INCONCLUSIVE  Whether the Data API is off. It answered 503 PGRST002,"],
+    ];
+    for (const [status, body, expected] of answers) {
+      supabase.state.dataApi = { status, body };
+      const { stdout } = await run("check-supabase");
+      expect(stdout).toContain(expected);
+      expect(stdout).not.toMatch(/PASS.*Data API|All checks passed/);
+    }
   }, 30_000);
 
   // Last: these keep a connection open, and the stand-in database serves one client.

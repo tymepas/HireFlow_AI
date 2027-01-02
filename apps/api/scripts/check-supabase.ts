@@ -4,12 +4,14 @@ import { loadEnv } from "../src/config/env.js";
 import { createPrismaClient } from "../src/repositories/prisma.js";
 import { createDocumentStorage, DOCUMENT_BUCKET } from "../src/services/document-storage.service.js";
 import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
+import { readDataApi } from "./data-api.js";
 
 /**
  * Checks a Supabase project without changing anything in it. Run it before and
  * after applying the migrations. It never prints keys or connection strings.
  */
 let failures = 0;
+let undecided = 0;
 const report = (ok: boolean, message: string, fix = "") => {
   if (!ok) failures += 1;
   console.log(`${ok ? "PASS" : "FAIL"}  ${message}${!ok && fix ? `\n      ${fix}` : ""}`);
@@ -56,13 +58,21 @@ report(
 );
 if (bucket) report(!bucket.isPublic, "The bucket is private", "Turn off public access now.");
 
-try {
-  const { ok } = await fetch(`${SUPABASE_URL}/rest/v1/`, {
-    headers: { apikey: SUPABASE_SERVICE_ROLE_KEY },
-  });
-  report(!ok, "The Data API is off", "Dashboard: Integrations > Data API. Turn off Enable Data API.");
-} catch (error) {
-  report(false, `The Data API could not be checked (${reason(error)})`, "Check SUPABASE_URL.");
+const dataApi = readDataApi(
+  await fetch(`${SUPABASE_URL}/rest/v1/`, { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY } })
+    .then(async (response) => ({
+      status: response.status,
+      body: await response.json().catch(() => null),
+    }))
+    .catch(() => null),
+);
+const dataApiSetting = "Dashboard: Integrations > Data API > Enable Data API";
+if (dataApi.isOn) {
+  report(false, `The Data API is on. ${dataApi.detail}`, `Turn it off. ${dataApiSetting}.`);
+} else {
+  undecided += 1;
+  console.log(`INCONCLUSIVE  Whether the Data API is off. ${dataApi.detail}, which does not prove it`);
+  console.log(`      Look at the setting itself. ${dataApiSetting}.`);
 }
 
 const prisma = createPrismaClient(DATABASE_URL, {
@@ -123,5 +133,9 @@ try {
   await prisma.$disconnect();
 }
 
-console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
+console.log(
+  failures > 0
+    ? `\n${failures} check(s) failed.`
+    : `\nNo check failed.${undecided > 0 ? ` ${undecided} could not be decided: see INCONCLUSIVE above.` : ""}`,
+);
 process.exitCode = failures === 0 ? 0 : 1;

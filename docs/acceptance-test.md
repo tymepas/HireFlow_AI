@@ -7,7 +7,8 @@ Steps marked **Must** block the submission if they fail. For anything else, writ
 ## Before you start
 
 - [ ] `main` has passed CI, and `npm run test:e2e:auth` passes on it. If Playwright has no browser, set `$env:PLAYWRIGHT_CHANNEL = "msedge"` first
-- [ ] `npm run supabase:check` passes for the project being tested, with `3 of 3 migrations are applied` and the Data API off
+- [ ] `npm run supabase:check` shows no `FAIL` for the project being tested, and `3 of 3 migrations are applied`
+- [ ] **Enable Data API** is off in the Supabase dashboard. The command cannot prove this
 - [ ] The health address shows `"aiMode":"mock"`
 - [ ] The workspace has the Senior Backend Engineer job and no candidates
 

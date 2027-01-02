@@ -53,7 +53,7 @@ Percent-encode characters such as `@`, `#` or `/` in the password.
 npm run supabase:check
 ```
 
-Every line must say `PASS`, including **The Data API is off**, and the database must be empty. The text mentions your development project: here, the reference must be the **production** one.
+No line may say `FAIL`, and the database must be empty. The Data API line says `INCONCLUSIVE` at best, because no answer proves that it is off. **Confirm it in the dashboard:** under **Integrations > Data API**, **Enable Data API** must be off. The text mentions your development project: here, the reference must be the **production** one.
 
 **Stop and get approval before the next command.** It changes the production database.
 
@@ -61,7 +61,7 @@ Every line must say `PASS`, including **The Data API is off**, and the database 
 npm run db:migrate:deploy -w @hireflow/api
 ```
 
-Run `npm run supabase:check` again. Every line must say `PASS`, and these three matter most:
+Run `npm run supabase:check` again. No line may say `FAIL`, and these three must say `PASS`:
 
 - `3 of 3 migrations are applied`
 - `Row level security is on for every table`
