@@ -1,10 +1,11 @@
 "use client";
 
-import { endpoints, type JobDetail } from "@hireflow/shared";
+import { endpoints, type JobAnalysisResponse, type JobDetail } from "@hireflow/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/features/auth";
 import {
   afterFailure,
+  analysisRequest,
   ANALYSIS_TIMEOUT_MS,
   describeJob,
   describeResult,
@@ -17,6 +18,7 @@ import {
   type Notice,
 } from "./analyze-job";
 import { withTimeout } from "./create-job-timeout";
+import { discardedIn } from "./discarded-sources";
 import { isMissingJob } from "./job-detail";
 
 interface State {
@@ -27,6 +29,8 @@ interface State {
   /** Newer than the loaded job. Null when the job is gone, undefined when nothing is newer. */
   latest: JobDetail | null | undefined;
   notice: Notice | null;
+  /** The last successful analysis on this screen. Only it has what was discarded. */
+  answer: JobAnalysisResponse | null;
   /** The job must be read again before another analysis is offered. */
   mustCheck: boolean;
 }
@@ -42,9 +46,10 @@ export function useJobAnalysis(jobId: string, loaded: JobDetail | null | undefin
     checking: false,
     latest: undefined,
     notice: null,
+    answer: null,
     mustCheck: false,
   }));
-  const { analysis, checking, latest, notice, mustCheck } = state;
+  const { analysis, checking, latest, notice, answer, mustCheck } = state;
   const detail = latest === undefined ? loaded : latest;
 
   // State updates wait for a render. This stops a second click before that.
@@ -69,20 +74,24 @@ export function useJobAnalysis(jobId: string, loaded: JobDetail | null | undefin
   useEffect(() => {
     if (!analysis) return;
     let current = true;
-    const finish = (result: Pick<State, "latest" | "notice" | "mustCheck">) => {
+    const finish = (result: Pick<State, "latest" | "notice" | "mustCheck">, answer?: JobAnalysisResponse) => {
       if (!current) return;
       setState((old) => ({
         ...result,
         analysis: null,
         checking: false,
         latest: result.latest === undefined ? old.latest : result.latest,
+        answer: answer ?? old.answer,
       }));
     };
     const settle = async () => {
       const answer = await analysis.answer;
       if (!current) return;
       if ("detail" in answer) {
-        finish({ latest: answer.detail, notice: describeResult(answer.detail), mustCheck: false });
+        finish(
+          { latest: answer.detail, notice: describeResult(answer.detail), mustCheck: false },
+          answer.detail,
+        );
         return;
       }
       const { failure } = answer;
@@ -111,7 +120,8 @@ export function useJobAnalysis(jobId: string, loaded: JobDetail | null | undefin
     busy.current = true;
     const started = startAnalysis(key, detail, () =>
       withTimeout(
-        (signal) => api(endpoints.analyzeJob, { params: { jobId }, signal }),
+        (signal) =>
+          api(endpoints.analyzeJob, { params: { jobId }, signal, ...analysisRequest(detail) }),
         ANALYSIS_TIMEOUT_MS,
       ),
     );
@@ -133,5 +143,6 @@ export function useJobAnalysis(jobId: string, loaded: JobDetail | null | undefin
   };
 
   const phase = checking ? "checking" : analysis ? "analyzing" : "idle";
-  return { detail, phase, notice, mustCheck, analyze, check } as const;
+  const discarded = answer && detail ? discardedIn(answer, detail) : null;
+  return { detail, phase, notice, discarded, mustCheck, analyze, check } as const;
 }

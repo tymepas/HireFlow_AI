@@ -185,7 +185,7 @@ describe("prompts", () => {
   it("keep document text out of the system prompt and inside the untrusted tags", () => {
     for (const { system, prompt } of prompts) {
       expect(system).not.toContain(attack);
-      const [, tag = ""] = /<(untrusted-[\w-]+) /.exec(prompt) ?? [];
+      const [, tag = ""] = /<(untrusted-[\w-]+) kind="resume"/.exec(prompt) ?? [];
       const inside = prompt.slice(prompt.indexOf(`<${tag}`), prompt.indexOf(`</${tag}>`));
       expect(inside).toContain(attack);
       expect(prompt.split(attack)).toHaveLength(2);

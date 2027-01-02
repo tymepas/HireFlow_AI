@@ -1,13 +1,16 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acknowledge,
   discardDraft,
   draftOwner,
+  hasSent,
   isUnresolved,
   keepDraft,
   markCreated,
   markRefused,
   markSent,
+  onCreated,
+  readCreated,
   readDraft,
   readWarnings,
 } from "@/features/jobs/create-job-draft";
@@ -131,13 +134,87 @@ describe("an unresolved request", () => {
     expect(readDraft(owner)).toEqual({ values: other, warning: second });
   });
 
-  it("is told apart from another request for the same job", () => {
+  it("ends with the success of a repeat, because both can only create one job", () => {
+    const first = markSent(owner, values);
+    const repeat = markSent(owner, values);
+    expect(repeat.idempotencyKey).toBe(first.idempotencyKey);
+    markCreated(repeat);
+    expect(unresolvedTitles(owner)).toEqual([]);
+    // A third one is a new job, and the late answer to the first says nothing about it.
+    const deliberate = markSent(owner, values);
+    markCreated(first);
+    expect(readWarnings(owner)).toEqual([deliberate]);
+  });
+});
+
+describe("a job that is known to be created", () => {
+  it("is told to open forms once, and not after they have left", () => {
+    const listener = vi.fn();
+    const stop = onCreated(listener);
+    const first = markSent(owner, values);
+    const repeat = markSent(owner, values);
+    expect(readCreated(owner)).toEqual([]);
+    expect(readCreated(owner)).toBe(readCreated(owner));
+    markCreated(first);
+    // The same job, so this is not news.
+    markCreated(repeat);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(readCreated(owner)).toEqual([first]);
+    stop();
+    markCreated(markSent(owner, other));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not told for a refusal", () => {
+    const listener = vi.fn();
+    const stop = onCreated(listener);
+    markRefused(markSent(owner, values));
+    stop();
+    expect(listener).not.toHaveBeenCalled();
+    expect(readCreated(owner)).toEqual([]);
+  });
+
+  it("is only known to the same user in the same workspace", () => {
+    const submission = markSent(owner, values);
+    markCreated(submission);
+    for (const stranger of [sameUserElsewhere, otherUser]) {
+      expect(readCreated(stranger)).toEqual([]);
+      expect(hasSent(submission, stranger, values)).toBe(false);
+    }
+    expect(readCreated(null)).toEqual([]);
+    expect(hasSent(submission, owner, { ...values, title: "Engineer" })).toBe(true);
+    expect(hasSent(submission, owner, other)).toBe(false);
+    // Only the title is kept, as for a warning.
+    expect(JSON.stringify(submission)).not.toContain(values.description);
+  });
+
+  it("takes the same text along when it was typed again, but no other text", () => {
+    const first = markSent(owner, values);
+    keepDraft(owner, other);
+    keepDraft(owner, { ...values });
+    markCreated(first);
+    expect(readDraft(owner)).toBeNull();
+
+    const second = markSent(owner, values);
+    keepDraft(owner, other);
+    markCreated(second);
+    expect(readDraft(owner)).toEqual({ values: other, warning: null });
+  });
+
+  it("does not touch another user's draft with the same text", () => {
+    const mine = markSent(owner, values);
+    keepDraft(otherUser, values);
+    markCreated(mine);
+    expect(readDraft(otherUser)).toEqual({ values, warning: null });
+  });
+
+  it("does not end a deliberate second job with a late answer about the first", () => {
     const first = markSent(owner, values);
     markCreated(markSent(owner, values));
-    // The first request may have created the same job a second time.
-    expect(unresolvedTitles(owner)).toEqual(["Engineer"]);
+    const deliberate = markSent(owner, values);
     markCreated(first);
-    expect(unresolvedTitles(owner)).toEqual([]);
+    expect(readDraft(owner)).toEqual({ values, warning: deliberate });
+    expect(readCreated(owner)).toHaveLength(1);
   });
 });
 
@@ -169,7 +246,7 @@ describe("a dismissed warning", () => {
     ["refusal", markRefused],
   ])("does not come back with a late %s, its own or another's", (_name, settle) => {
     const first = markSent(owner, values);
-    const second = markSent(owner, values);
+    const second = markSent(owner, { ...values, location: "Pune" });
     const third = markSent(owner, other);
     acknowledge(first);
     settle(third);

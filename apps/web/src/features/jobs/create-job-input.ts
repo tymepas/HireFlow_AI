@@ -38,6 +38,11 @@ export function checkJob(
     } else if (values[field].includes("\0")) {
       // The field looks filled in, so asking for text would be confusing.
       errors[field] ??= `${LABEL[field]} contains an unsupported hidden character. Remove it and try again.`;
+    } else if (/\p{Surrogate}/u.test(values[field])) {
+      errors[field] ??= `${LABEL[field]} contains a broken character, such as half an emoji. Remove it and try again.`;
+    } else if (field === "department" || field === "location") {
+      // Optional, and not empty, so it holds only characters that cannot be seen.
+      errors[field] ??= `${LABEL[field]} has no visible text. Enter it again, or clear the field.`;
     } else {
       errors[field] ??= `Enter a ${LABEL[field].toLowerCase()}.`;
     }

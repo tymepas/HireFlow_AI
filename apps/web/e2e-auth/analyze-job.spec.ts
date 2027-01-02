@@ -1,4 +1,4 @@
-import type { ApiErrorCode, Job, JobDetail } from "@hireflow/shared";
+import type { ApiErrorCode, DiscardedSource, Job, JobDetail } from "@hireflow/shared";
 import { jobFixture, requirementFixtures } from "@hireflow/shared/fixtures";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { recruiter, signIn } from "./sign-in";
@@ -30,12 +30,26 @@ function hold(answer: Answer) {
 }
 
 const draft = job({ status: "DRAFT" });
+/** The time is now, because an old analysis counts as abandoned. */
+const analyzing = () => job({ status: "ANALYZING", updatedAt: new Date().toISOString() });
 /** An analysis never approves what it found, so the job is still a DRAFT. */
 const analyzed = job({ status: "DRAFT" }, requirementFixtures);
+/** The answer to an analysis, which also counts what was discarded. */
+const result =
+  (
+    requirements: JobDetail["requirements"] = [],
+    discarded = 0,
+    discardedSources: DiscardedSource[] = [],
+  ): Answer =>
+  (route) =>
+    route.fulfill({
+      json: { job: { ...jobFixture, status: "DRAFT" }, requirements, discarded, discardedSources },
+    });
+const success = result(requirementFixtures);
 const FOUND = "Analysis finished. 5 requirements found, waiting for a recruiter's approval.";
 
 /** Opens the job. `server.job` answers each read, and `server.analyze` each analysis. */
-async function openJob(page: Page, first: Answer, analyze: Answer = analyzed) {
+async function openJob(page: Page, first: Answer, analyze: Answer = success) {
   const server = { job: first, analyze, reads: 0, sent: [] as string[] };
   await page.route(LIST, (route) =>
     route.fulfill({ json: { items: [jobFixture], nextCursor: null } }),
@@ -71,7 +85,7 @@ const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test("analyzes a draft and shows the requirements from the answer", async ({ page }) => {
-  const { answer, release } = hold(analyzed);
+  const { answer, release } = hold(success);
   const server = await openJob(page, draft, answer);
   await expect(status(page, "Draft")).toBeVisible();
   await expect(requirements(page)).toContainText("No requirements have been found in this description yet.");
@@ -87,9 +101,9 @@ test("analyzes a draft and shows the requirements from the answer", async ({ pag
 
   release();
   await expect(note(page)).toHaveText(FOUND);
-  // The button is gone, so the focus moves to the result.
-  await expect(note(page).getByRole("paragraph")).toBeFocused();
-  await expect(main(page).getByRole("button")).toHaveCount(0);
+  // Until the approval, the recruiter can ask for another analysis.
+  await expect(button(page, "Analyze JD again")).toBeFocused();
+  await expect(main(page).getByRole("button")).toHaveCount(1);
   await expect(status(page, "Draft")).toBeVisible();
   await expect(status(page, "Ready")).toBeHidden();
   await expect(requirements(page)).toContainText("Awaiting approval.");
@@ -101,8 +115,125 @@ test("analyzes a draft and shows the requirements from the answer", async ({ pag
   expect(server.reads).toBe(reads);
 });
 
+test("says how many requirements were discarded, also when none were kept", async ({ page }) => {
+  const server = await openJob(page, draft, result([], 2));
+  await analyzeButton(page).click();
+  await expect(note(page)).toContainText("no requirements were kept. 2 were discarded");
+  server.analyze = result(requirementFixtures.slice(0, 1), 9);
+  await analyzeButton(page).click();
+  await expect(note(page)).toContainText("1 requirement kept");
+  await expect(note(page)).toContainText("9 others were discarded");
+  await expect(note(page)).toContainText("This list may be incomplete");
+  await expect(requirements(page).getByRole("listitem")).toHaveCount(1);
+});
+
+const notAccepted = (page: Page) => page.getByRole("region", { name: "Not accepted as requirements" });
+const description = (page: Page) => page.getByRole("region", { name: "Job description" });
+/** A line of the description, as the API returns it. */
+const sourceAt = (excerpt: string): DiscardedSource => {
+  const start = jobFixture.description.indexOf(excerpt);
+  if (start === -1) throw new Error(`Not in the description: ${excerpt}`);
+  return { excerpt, start, truncated: false };
+};
+
+test("shows discarded passages apart from the requirements, and finds them in the description", async ({ page }) => {
+  const [kept, ...others] = requirementFixtures;
+  if (!kept) throw new Error("No requirement");
+  const sources = others.slice(0, 2).map(({ sourceExcerpt }) => sourceAt(sourceExcerpt));
+  const server = await openJob(page, draft, result([kept], 3, sources));
+  await expect(notAccepted(page)).toBeHidden();
+  await expect(description(page).locator("mark")).toHaveCount(0);
+  await analyzeButton(page).click();
+
+  const excerpts = sources.map(({ excerpt }) => excerpt);
+  await expect(notAccepted(page)).toContainText("3 suggestions were discarded");
+  await expect(notAccepted(page)).toContainText("They are not part of this job’s requirements.");
+  await expect(notAccepted(page)).toContainText("There are fewer passages than suggestions");
+  await expect(notAccepted(page).getByRole("blockquote")).toHaveText(excerpts);
+  await expect(requirements(page).getByRole("listitem")).toHaveCount(1);
+  await expect(description(page).locator("mark")).toHaveText(excerpts);
+  // Marking the passages does not change the text.
+  await expect(description(page).locator("p").last()).toHaveText(jobFixture.description);
+
+  await notAccepted(page).getByRole("link", { name: "Show passage 2 in the description" }).press("Enter");
+  const second = description(page).locator("mark").nth(1);
+  await expect(second).toBeFocused();
+  await expect(second).toBeInViewport();
+
+  // A failed attempt keeps the requirements, so what was discarded with them stays too.
+  server.job = job({ status: "DRAFT" }, [kept]);
+  server.analyze = refuse(503, "AI_UNAVAILABLE");
+  await button(page, "Analyze JD again").click();
+  await expect(alert(page)).toBeVisible();
+  await expect(notAccepted(page).getByRole("blockquote")).toHaveText(excerpts);
+
+  server.analyze = success;
+  await button(page, "Analyze JD again").click();
+  await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
+  await expect(notAccepted(page)).toBeHidden();
+  await expect(description(page).locator("mark")).toHaveCount(0);
+});
+
+test("shows discarded passages when nothing was kept, and says when there are none", async ({ page }) => {
+  const source = sourceAt(requirementFixtures[0]?.sourceExcerpt ?? "");
+  const server = await openJob(page, draft, result([], 1, [source]));
+  await analyzeButton(page).click();
+  await expect(requirements(page)).toContainText("No requirements to show");
+  await expect(notAccepted(page)).toContainText("1 suggestion was discarded");
+  await expect(notAccepted(page).getByRole("blockquote")).toHaveText([source.excerpt]);
+
+  server.analyze = result(requirementFixtures.slice(0, 1), 2);
+  await analyzeButton(page).click();
+  await expect(notAccepted(page)).toContainText("They quoted no text that is in the description");
+  await expect(notAccepted(page).getByRole("listitem")).toHaveCount(0);
+
+  server.analyze = result();
+  await button(page, "Analyze JD again").click();
+  await expect(note(page)).toContainText("No requirements were found");
+  await expect(notAccepted(page)).toBeHidden();
+});
+
+test("fits discarded passages on a phone screen", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const source = sourceAt(requirementFixtures[1]?.sourceExcerpt ?? "");
+  await openJob(page, draft, result(requirementFixtures.slice(0, 2), 1, [source]));
+  await analyzeButton(page).click();
+  // The second requirement quotes the same line.
+  await expect(notAccepted(page)).toContainText("Something else in this passage was kept as a requirement.");
+  const link = notAccepted(page).getByRole("link");
+  expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  expect(await overflow(page)).toBe(0);
+});
+
+test("analyzes an unapproved draft again, and replaces only what the page shows", async ({ page }) => {
+  const server = await openJob(page, analyzed, result(requirementFixtures.slice(0, 2)));
+  await expect(requirements(page)).toContainText("Analyzing it again replaces this list");
+  await button(page, "Analyze JD again").click();
+  await expect(requirements(page).getByRole("listitem")).toHaveCount(2);
+  expect(server.sent).toEqual([
+    `POST /api/v1/jobs/${jobFixture.id}/analyze ${JSON.stringify({
+      replaceUnapproved: true,
+      requirementIds: requirementFixtures.map(({ id }) => id),
+    })}`,
+  ]);
+  // The next one names the two that the page shows now.
+  await button(page, "Analyze JD again").click();
+  await expect.poll(() => server.sent.length).toBe(2);
+  const shown = requirementFixtures.slice(0, 2).map(({ id }) => id);
+  expect(server.sent[1]).toContain(`"requirementIds":${JSON.stringify(shown)}`);
+});
+
+test("keeps the requirements when the API does not allow replacing them", async ({ page }) => {
+  const server = await openJob(page, analyzed, refuse(409, "CONFLICT"));
+  await button(page, "Analyze JD again").click();
+  await expect(alert(page)).toContainText("evidence or interview questions may already depend on");
+  await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
+  await expect(button(page, "Check job status")).toBeVisible();
+  expect(server.sent).toHaveLength(1);
+});
+
 test("says when the analysis found nothing, and offers another", async ({ page }) => {
-  const server = await openJob(page, draft, draft);
+  const server = await openJob(page, draft, result());
   await analyzeButton(page).click();
   await expect(note(page)).toHaveText(
     "Analysis finished. No requirements were found in this description.",
@@ -110,7 +241,7 @@ test("says when the analysis found nothing, and offers another", async ({ page }
   await expect(status(page, "Draft")).toBeVisible();
   await expect(requirements(page)).toContainText("No requirements have been found");
   await expect(requirements(page)).not.toContainText("Awaiting approval.");
-  server.analyze = analyzed;
+  server.analyze = success;
   await analyzeButton(page).click();
   await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
   expect(server.sent).toHaveLength(2);
@@ -147,7 +278,7 @@ for (const [code, httpStatus, message] of [
     await expect(status(page, "Analysis failed")).toBeVisible();
     expect(server.sent).toHaveLength(1);
 
-    server.analyze = analyzed;
+    server.analyze = success;
     await button(page, "Analyze JD again").click();
     await expect(note(page)).toHaveText(FOUND);
     await expect(alert(page)).toBeHidden();
@@ -165,7 +296,7 @@ test("explains a CONFLICT and wants a check before another attempt", async ({ pa
   await button(page, "Check job status").click();
   await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
   await expect(alert(page)).toBeHidden();
-  await expect(main(page).getByRole("button")).toHaveCount(0);
+  await expect(button(page, "Analyze JD again")).toBeVisible();
   expect(server.sent).toHaveLength(1);
 });
 
@@ -202,7 +333,7 @@ test("after a lost connection, reads the job again before offering a retry", asy
   expect(server.reads).toBe(reads + 1);
   expect(server.sent).toHaveLength(1);
 
-  server.analyze = analyzed;
+  server.analyze = success;
   await analyzeButton(page).click();
   await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
   expect(server.sent).toHaveLength(2);
@@ -240,7 +371,7 @@ test("waits far longer than for other requests, then reads the job again", async
   const server = await openJob(page, draft, () => new Promise(() => {}));
   await analyzeButton(page).click();
   await expect.poll(() => server.sent.length).toBe(1);
-  server.job = job({ status: "ANALYZING" });
+  server.job = analyzing();
   const reads = server.reads;
   await page.clock.runFor(9 * 60_000);
   await expect(button(page, "Analyzing…")).toBeVisible();
@@ -256,7 +387,7 @@ test("waits far longer than for other requests, then reads the job again", async
 });
 
 test("checks on an analysis that was started elsewhere", async ({ page }) => {
-  const server = await openJob(page, job({ status: "ANALYZING" }));
+  const server = await openJob(page, analyzing());
   await expect(status(page, "Analyzing")).toBeVisible();
   await expect(analyzeButton(page)).toBeHidden();
   await button(page, "Check job status").click();
@@ -267,8 +398,16 @@ test("checks on an analysis that was started elsewhere", async ({ page }) => {
   expect(server.sent).toHaveLength(0);
 });
 
+test("offers another analysis when the last one never ended", async ({ page }) => {
+  const server = await openJob(page, job({ status: "ANALYZING", updatedAt: "2027-01-01T00:00:00.000Z" }));
+  await expect(status(page, "Analysis failed")).toBeVisible();
+  await button(page, "Analyze JD again").click();
+  await expect(note(page)).toHaveText(FOUND);
+  expect(server.sent).toHaveLength(1);
+});
+
 test("leaving the page and coming back does not offer a second analysis", async ({ page }) => {
-  const { answer, release } = hold(analyzed);
+  const { answer, release } = hold(success);
   const server = await openJob(page, draft, answer);
   await analyzeButton(page).click();
   await expect(button(page, "Analyzing…")).toBeVisible();
@@ -284,7 +423,6 @@ test("leaving the page and coming back does not offer a second analysis", async 
 });
 
 for (const [name, answer] of [
-  ["an analyzed draft", analyzed],
   ["an approved job", job({ status: "READY" }, requirementFixtures)],
   ["an archived job", job({ status: "ARCHIVED" })],
 ] as const) {

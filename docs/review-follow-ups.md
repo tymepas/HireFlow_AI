@@ -41,7 +41,18 @@ His reviews of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same d
 | Mixed questions are refused | "Who mentions A and has no approved evidence for B?" and "A/B" are not answered. They need two searches, or a plan with a status for each topic |
 | Privacy can hide real text | A lowercase "engineer @ booking.com" or a long number is treated as contact details. Other profile links, such as GitHub, are not |
 | L1 to L6 of #4 | Cutting of source passages, the origin of missing evidence, loading whole resumes that are not needed, errors in live mode, and more than one page in the job picker. Suggested questions that would be declined are no longer offered |
+| Draft requirements in a candidate's ledger | Pool questions leave them out. `GET /jobs/:jobId/candidates/:candidateId/ledger` still lists them, as `missing`, for a resume that was uploaded to a draft |
 | Mock rules are for English | See the table in [architecture.md](architecture.md#ai-design). Unusual wordings can still be read wrongly, so a person reviews every suggestion |
+
+## Creating jobs
+
+Repeating a request that got no answer is safe: see [creating a job](api-contracts.md#creating-a-job). These cases can still create a job twice, or surprise the recruiter:
+
+| Case | What happens |
+| --- | --- |
+| The details are changed before the next try, also by one letter | They count as another job. The form warns about the first one, but not after a reload |
+| The next try is in another tab or browser, or after the tab was closed | The key is kept in the tab's session storage only, so a second job is created |
+| The recruiter wants a second, identical job while the first is unconfirmed | The first try after that returns the existing job. The one after it creates the second |
 
 ## Merging the pull requests
 

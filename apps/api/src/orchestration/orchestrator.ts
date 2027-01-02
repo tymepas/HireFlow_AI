@@ -21,7 +21,7 @@ export class Orchestrator {
   async run<I extends z.ZodType, O extends z.ZodType>(
     agent: AgentContract<I, O>,
     input: z.input<I>,
-    context: { requestId: string },
+    context: { requestId: string; signal?: AbortSignal | undefined },
   ): Promise<StructuredResult<z.output<O>>> {
     // A bad input here is a bug in the calling service, so it surfaces as a 500.
     const parsedInput = agent.input.parse(input);
@@ -39,6 +39,7 @@ export class Orchestrator {
         ...prompt,
         input: parsedInput,
         schema: agent.output as z.ZodType<z.output<O>>,
+        signal: context.signal,
       });
       this.logger.info(
         { ...log, ...result.meta, durationMs: Math.round(performance.now() - startedAt) },

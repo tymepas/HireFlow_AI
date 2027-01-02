@@ -23,7 +23,7 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Candidate and evidence screens | Working, inside the application shell |
 | Creating, listing and reading jobs | Working. Creating is not yet tried on a Supabase project. Only `npm run demo:job` adds a job with requirements for now |
 | Interview questions, notes, follow-ups, reports and audit history | Built, in mock mode |
-| Analyzing jobs | Not built. The endpoint returns `501` |
+| Analyzing jobs | Working in demo mode, tested locally only. Live analysis is untested. A recruiter cannot approve the requirements yet, so the job stays a draft |
 | Recruiter dashboard | Not built. The page is a placeholder |
 | Production deployment | Not started |
 
@@ -135,7 +135,7 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 
 ## Next
 
-1. **Abhijit:** the JD Analyzer and requirement approval, following the [requirements contract](docs/job-requirements-contract.md).
+1. **Abhijit:** requirement approval, following the [requirements contract](docs/job-requirements-contract.md).
 2. **Abhijit:** the recruiter dashboard.
 3. **Garvit:** the live AI evaluation, once approved.
 4. **Together:** deployment and the demo.

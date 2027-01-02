@@ -60,6 +60,25 @@ describe("checkJob", () => {
     }
   });
 
+  it.each([
+    ["title", "Job title"],
+    ["department", "Department"],
+    ["location", "Location"],
+    ["description", "Job description"],
+  ] as const)("explains half an emoji in the %s", (field, label) => {
+    const message = `${label} contains a broken character, such as half an emoji. Remove it and try again.`;
+    for (const text of ["Engineer \uD83D", "\uDC69"]) expect(errors({ [field]: text })).toEqual({ [field]: message });
+    expect(errors({ [field]: "Engineer 👩‍💻" })).toEqual({});
+  });
+
+  it.each(["\u00AD", "\u3164", " \u200B "])("explains an optional field with only %j", (text) => {
+    expect(errors({ department: text, location: text })).toEqual({
+      department: "Department has no visible text. Enter it again, or clear the field.",
+      location: "Location has no visible text. Enter it again, or clear the field.",
+    });
+    expect(errors({ title: text })).toEqual({ title: "Enter a job title." });
+  });
+
   it("counts towards the same description limit as the API", () => {
     expect(CreateJobRequestSchema.shape.description.maxLength).toBe(DESCRIPTION_MAX);
   });

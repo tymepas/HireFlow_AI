@@ -39,20 +39,50 @@ export const HealthResponseSchema = z.object({
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
-/** PostgreSQL cannot store a NUL character in text, so refuse it before it gets there. */
-const jobText = (max: number) =>
-  boundedText(max).refine((text) => !text.includes("\0"), "Remove the NUL character (U+0000)");
+/**
+ * Half of a surrogate pair, such as a cut-off emoji. With the `u` flag, a whole pair is one
+ * character and does not match. Like `!text.isWellFormed()`, which older browsers lack.
+ */
+const LONE_SURROGATE = /\p{Surrogate}/u;
 
-/** Trimming keeps zero-width characters, so text made only of them still looks empty. */
-const VISIBLE = /[^\s\u200B-\u200D\u2060]/;
+/**
+ * Refuses what PostgreSQL would not store as it is: it has no NUL character, and a lone
+ * surrogate would silently become U+FFFD, so that a repeated request no longer matches.
+ */
+const jobText = (max: number) =>
+  boundedText(max)
+    .refine((text) => !text.includes("\0"), "Remove the NUL character (U+0000)")
+    .refine((text) => !LONE_SURROGATE.test(text), "Remove the broken character (half of a surrogate pair)");
+
+/**
+ * Trimming keeps invisible characters, so text made only of them still looks empty. Besides
+ * spaces and control characters, those are everything that Unicode says to ignore when it is
+ * shown, such as the soft hyphen, zero-width and direction marks, variation selectors and the
+ * Hangul fillers, and a few that it does not list: the annotation marks (U+FFF9 to U+FFFB),
+ * the blank Braille pattern (U+2800) and the musical null notehead (U+1D159).
+ */
+const VISIBLE =
+  /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB\u2800\u{1D159}]/u;
 // Empty text is already reported by boundedText.
 const looksFilledIn = (text: string) => text === "" || VISIBLE.test(text);
 
 export const CreateJobRequestSchema = z.strictObject({
   title: jobText(200).refine(looksFilledIn, "Enter a title with visible text"),
-  department: jobText(120).nullable().default(null),
-  location: jobText(120).nullable().default(null),
+  department: jobText(120)
+    .refine(looksFilledIn, "Enter a department with visible text, or leave it out")
+    .nullable()
+    .default(null),
+  location: jobText(120)
+    .refine(looksFilledIn, "Enter a location with visible text, or leave it out")
+    .nullable()
+    .default(null),
   description: jobText(50_000).refine(looksFilledIn, "Enter a description with visible text"),
+  /**
+   * Makes it safe to repeat a request that got no answer. The same user sending the same key
+   * and details again in the same workspace gets the job that the first request created. The
+   * same key with other details is a CONFLICT. Without a key, every request creates a job.
+   */
+  idempotencyKey: IdSchema.optional(),
 });
 export type CreateJobRequest = z.infer<typeof CreateJobRequestSchema>;
 
@@ -61,6 +91,58 @@ export const JobDetailSchema = z.object({
   requirements: z.array(JobRequirementSchema),
 });
 export type JobDetail = z.infer<typeof JobDetailSchema>;
+
+/** Far more than an analysis can save, because requirements can also be added to a job. */
+const MAX_SHOWN_REQUIREMENTS = 500;
+
+/** The body may be left out. */
+export const AnalyzeJobRequestSchema = z.strictObject({
+  /**
+   * Allows the analysis to replace requirements that nobody has approved. Send it only when
+   * the recruiter has seen them. Requirements that evidence or questions depend on are
+   * never replaced.
+   */
+  replaceUnapproved: z.boolean().default(false),
+  /**
+   * The IDs of all requirements that the page shows, in any order. When the job has others
+   * by the time the analysis starts, the answer is CONFLICT and nothing is replaced. Left
+   * out, it means that the page shows none, as before a first analysis.
+   */
+  requirementIds: z.array(IdSchema).max(MAX_SHOWN_REQUIREMENTS).default([]),
+});
+/** What a client sends, where everything is optional. */
+export type AnalyzeJobBody = z.input<typeof AnalyzeJobRequestSchema>;
+export type AnalyzeJobRequest = z.infer<typeof AnalyzeJobRequestSchema>;
+
+/** As many as an analysis can return, so that none is left out. */
+export const MAX_DISCARDED_SOURCES = 40;
+export const MAX_DISCARDED_EXCERPT = 500;
+
+/** A passage of the job description that the AI based a discarded requirement on. */
+export const DiscardedSourceSchema = z.object({
+  /** The description's own words, unchanged. Never the model's. */
+  excerpt: z.string().min(1).max(MAX_DISCARDED_EXCERPT),
+  /** Where the excerpt starts in the job's `description`, in UTF-16 units like `slice`. */
+  start: z.number().int().min(0),
+  /** Whether the whole sentence or line is longer than the excerpt. */
+  truncated: z.boolean(),
+});
+export type DiscardedSource = z.infer<typeof DiscardedSourceSchema>;
+
+export const JobAnalysisResponseSchema = JobDetailSchema.extend({
+  /**
+   * Requirements that the AI returned and the API did not save, because the description
+   * does not support them or their wording may not be used. Only this answer has the number.
+   */
+  discarded: z.number().int().min(0),
+  /**
+   * The passages those came from, each once, in the order of the description. There can be
+   * fewer than `discarded`: several can share one, and some quote text that is not there.
+   * One can also be the source of a requirement that was saved.
+   */
+  discardedSources: z.array(DiscardedSourceSchema).max(MAX_DISCARDED_SOURCES),
+});
+export type JobAnalysisResponse = z.infer<typeof JobAnalysisResponseSchema>;
 
 export const ResumeRejectionSchema = z.enum([
   /** Not a PDF, DOCX or plain text file, or its contents do not match its name. */
@@ -346,7 +428,7 @@ export const endpoints = {
     requestType: "json",
     body: CreateJobRequestSchema,
     response: JobSchema,
-    errors: [],
+    errors: ["CONFLICT"],
   }),
   listJobs: defineEndpoint({
     ...none,
@@ -374,14 +456,17 @@ export const endpoints = {
   }),
   analyzeJob: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/jobs/:jobId/analyze",
-    summary: "Extract requirements. CONFLICT once evidence has been mapped against them",
+    summary:
+      "Extract requirements for approval. CONFLICT while an analysis runs, and once the job has requirements, unless they are unapproved, unused, `replaceUnapproved` is set and `requirementIds` names exactly them",
     owner: "abhijit",
     successStatus: 200,
+    requestType: "json",
     params: jobParams,
-    response: JobDetailSchema,
+    body: AnalyzeJobRequestSchema,
+    response: JobAnalysisResponseSchema,
     errors: [...AI_ERRORS, "CONFLICT"],
   }),
 
@@ -396,7 +481,7 @@ export const endpoints = {
     requestType: "multipart",
     params: jobParams,
     response: ResumeUploadResponseSchema,
-    errors: ["NOT_FOUND", "PAYLOAD_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE"],
+    errors: ["NOT_FOUND", "CONFLICT", "PAYLOAD_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE"],
   }),
   listCandidates: defineEndpoint({
     ...none,

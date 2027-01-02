@@ -1,8 +1,17 @@
-import { ApiErrorCodeSchema, endpoints, type Job, type JobDetail } from "@hireflow/shared";
+import {
+  ANALYSIS_ABANDONED_AFTER_MS,
+  ANALYSIS_DEADLINE_MS,
+  ApiErrorCodeSchema,
+  endpoints,
+  type Job,
+  type JobAnalysisResponse,
+  type JobDetail,
+} from "@hireflow/shared";
 import { jobDetailFixture, jobFixture } from "@hireflow/shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
 import {
   afterFailure,
+  analysisRequest,
   ANALYSIS_TIMEOUT_MS,
   awaitsApproval,
   canAnalyze,
@@ -11,6 +20,7 @@ import {
   explainAnalysisFailure,
   runningAnalysis,
   startAnalysis,
+  statusOf,
 } from "@/features/jobs/analyze-job";
 import { CREATE_TIMEOUT_MS } from "@/features/jobs/create-job-timeout";
 import { ApiRequestError } from "@/lib/api-client";
@@ -24,10 +34,18 @@ const draft = job({ status: "DRAFT" });
 const analyzed = job({ status: "DRAFT" }, jobDetailFixture.requirements);
 const FOUND = "Analysis finished. 5 requirements found, waiting for a recruiter's approval.";
 const LATER = "2027-01-02T12:00:00.000Z";
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const running = job({ status: "ANALYZING", updatedAt: ago(0) });
+const abandoned = job({ status: "ANALYZING", updatedAt: ago(ANALYSIS_ABANDONED_AFTER_MS + 1_000) });
+
+/** The answer to an analysis, which also counts what was discarded. */
+const answerOf = (detail: JobDetail, discarded = 0): JobAnalysisResponse => ({ ...detail, discarded, discardedSources: [] });
 
 describe("ANALYSIS_TIMEOUT_MS", () => {
-  it("outlasts the API's three attempts of three minutes", () => {
-    expect(ANALYSIS_TIMEOUT_MS).toBeGreaterThan(3 * 180_000);
+  it("outlasts the API's own deadline", () => {
+    expect(ANALYSIS_TIMEOUT_MS).toBeGreaterThan(ANALYSIS_DEADLINE_MS);
+    // While this page waits, the API must not let another analysis take over.
+    expect(ANALYSIS_TIMEOUT_MS).toBeLessThan(ANALYSIS_ABANDONED_AFTER_MS);
     expect(ANALYSIS_TIMEOUT_MS).not.toBe(CREATE_TIMEOUT_MS);
   });
 });
@@ -94,14 +112,38 @@ describe("awaitsApproval", () => {
 });
 
 describe("canAnalyze", () => {
-  it("offers an analysis only where there is nothing to replace", () => {
+  it("offers an analysis until the requirements are approved", () => {
     expect(canAnalyze(draft)).toBe(true);
     expect(canAnalyze(job({ status: "FAILED" }))).toBe(true);
-    expect(canAnalyze(analyzed)).toBe(false);
+    expect(canAnalyze(analyzed)).toBe(true);
     expect(canAnalyze(job({ status: "READY" }))).toBe(false);
     expect(canAnalyze(jobDetailFixture)).toBe(false);
-    expect(canAnalyze(job({ status: "ANALYZING" }))).toBe(false);
+    expect(canAnalyze(running)).toBe(false);
     expect(canAnalyze(job({ status: "ARCHIVED" }))).toBe(false);
+  });
+});
+
+describe("analysisRequest", () => {
+  it("allows replacing only requirements that the page shows", () => {
+    expect(analysisRequest(draft)).toEqual({});
+    const requirementIds = analyzed.requirements.map(({ id }) => id);
+    expect(requirementIds).toHaveLength(5);
+    expect(analysisRequest(analyzed)).toEqual({ body: { replaceUnapproved: true, requirementIds } });
+  });
+
+  it("sends what the shared contract accepts", () => {
+    const { body } = analysisRequest(analyzed);
+    expect(endpoints.analyzeJob.body.parse(body)).toEqual(body);
+  });
+});
+
+describe("an analysis that never ended", () => {
+  it("counts as failed once the API allows another one", () => {
+    expect(statusOf(running.job)).toBe("ANALYZING");
+    expect(describeJob(running).text).toMatch(/still running/);
+    expect(statusOf(abandoned.job)).toBe("FAILED");
+    expect(canAnalyze(abandoned)).toBe(true);
+    expect(describeJob(abandoned).text).toMatch(/failed/);
   });
 });
 
@@ -128,12 +170,23 @@ describe("describeJob", () => {
 
 describe("describeResult", () => {
   it("says when the analysis found nothing, which only its answer can show", () => {
-    expect(describeResult(draft).text).toMatch(/No requirements were found/);
+    expect(describeResult(answerOf(draft)).text).toMatch(/No requirements were found/);
   });
 
   it("otherwise describes the job", () => {
-    expect(describeResult(analyzed).text).toBe(FOUND);
-    expect(describeResult(job({ status: "FAILED" }))).toEqual(describeJob(job({ status: "FAILED" })));
+    expect(describeResult(answerOf(analyzed)).text).toBe(FOUND);
+    const failed = job({ status: "FAILED" });
+    expect(describeResult(answerOf(failed))).toEqual(describeJob(failed));
+  });
+
+  it("counts what was discarded, and does not call the list complete", () => {
+    const { text } = describeResult(answerOf(analyzed, 9));
+    expect(text).toMatch(/^Analysis finished\. 5 requirements kept, waiting for a recruiter's approval\. 9 others were discarded, /);
+    expect(text).toMatch(/may be incomplete/);
+    expect(describeResult(answerOf(analyzed, 1)).text).toMatch(/ 1 other was discarded, /);
+    const none = describeResult(answerOf(draft, 2)).text;
+    expect(none).toMatch(/no requirements were kept\. 2 were discarded, /);
+    expect(none).not.toMatch(/No requirements were found/);
   });
 });
 
@@ -155,7 +208,7 @@ describe("afterFailure", () => {
       afterFailure(unconfirmed, before, after).notice.text;
     // Still a DRAFT with the same time. Only the requirements tell them apart.
     expect(text(draft, analyzed)).toBe(FOUND);
-    expect(text(draft, job({ status: "ANALYZING" }))).toMatch(/still running/);
+    expect(text(draft, running)).toMatch(/still running/);
     expect(text(draft, job({ status: "FAILED" }))).toMatch(/failed/);
     // No requirements before or after. Only the time tells them apart.
     expect(text(draft, job({ status: "DRAFT", updatedAt: LATER }))).toMatch(/no requirements yet/);
@@ -165,7 +218,33 @@ describe("afterFailure", () => {
     const conflict = { kind: "conflict" } as const;
     expect(afterFailure(conflict, draft, undefined).mustCheck).toBe(true);
     expect(afterFailure(conflict, draft, draft).mustCheck).toBe(true);
-    expect(afterFailure(conflict, draft, analyzed).mustCheck).toBe(false);
+    expect(afterFailure(conflict, draft, job({ status: "ARCHIVED" })).mustCheck).toBe(false);
+    // Analyzed in another tab: the result matters, not the refusal.
+    expect(afterFailure(conflict, draft, analyzed)).toEqual({
+      notice: { tone: "info", text: FOUND },
+      mustCheck: false,
+    });
+  });
+
+  describe("when a draft was analyzed again", () => {
+    const again = job(
+      { status: "DRAFT", updatedAt: LATER },
+      analyzed.requirements.map((item) => ({ ...item, id: crypto.randomUUID() })),
+    );
+    // A failed attempt gives the job a later time, but keeps its requirements.
+    const kept = { ...analyzed, job: { ...analyzed.job, updatedAt: LATER } };
+
+    it("does not call the old requirements a new result", () => {
+      expect(afterFailure(unconfirmed, analyzed, kept).notice.text).toMatch(/shows no new result/);
+      expect(afterFailure(unconfirmed, analyzed, again).notice.text).toBe(FOUND);
+    });
+
+    it("explains a refusal, for example because evidence depends on them", () => {
+      const { notice, mustCheck } = afterFailure({ kind: "conflict" }, analyzed, kept);
+      expect(notice.text).toMatch(/evidence or interview questions may already depend/);
+      expect(mustCheck).toBe(true);
+      expect(afterFailure({ kind: "conflict" }, analyzed, again).notice.text).toBe(FOUND);
+    });
   });
 
   it("keeps the reason for a clear failure, also when the job could not be read", () => {
@@ -179,16 +258,16 @@ describe("afterFailure", () => {
 
 describe("startAnalysis", () => {
   it("sends one request at a time for each job, and another once it has ended", async () => {
-    let answer = (_detail: JobDetail) => {};
-    const send = vi.fn(() => new Promise<JobDetail>((resolve) => (answer = resolve)));
+    let answer = (_detail: JobAnalysisResponse) => {};
+    const send = vi.fn(() => new Promise<JobAnalysisResponse>((resolve) => (answer = resolve)));
     const first = startAnalysis("a", draft, send);
     expect(startAnalysis("a", draft, send)).toBe(first);
     expect(runningAnalysis("a")).toBe(first);
     expect(runningAnalysis("b")).toBeNull();
     expect(send).toHaveBeenCalledTimes(1);
 
-    answer(analyzed);
-    expect(await first.answer).toEqual({ detail: analyzed });
+    answer(answerOf(analyzed));
+    expect(await first.answer).toEqual({ detail: answerOf(analyzed) });
     expect(runningAnalysis("a")).toBeNull();
     expect(startAnalysis("a", draft, send)).not.toBe(first);
     expect(send).toHaveBeenCalledTimes(2);

@@ -124,8 +124,8 @@ test("shows an analyzed draft as awaiting approval, not as ready", async ({ page
     "Awaiting approval. This job stays a draft until a recruiter approves these requirements.",
   );
   await expect(requirements(page).getByRole("listitem")).toHaveCount(requirementFixtures.length);
-  // Nothing can approve them yet, and another analysis would replace them.
-  await expect(main.getByRole("button")).toHaveCount(0);
+  // Nothing can approve them yet. Until then, another analysis may replace them.
+  await expect(main.getByRole("button")).toHaveText(["Analyze JD again"]);
 });
 
 for (const [status, note] of [

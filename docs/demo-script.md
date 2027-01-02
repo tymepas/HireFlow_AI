@@ -1,13 +1,20 @@
 # Demo script
 
-**This is a plan.** Steps 2 to 10 work in demo mode. In step 1, a job can be created but not analyzed yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
+**This is a plan.** Steps 2 to 10 work in demo mode. Step 1 works too, but the analyzed job stays a draft, because its requirements cannot be approved yet. Before recording, run each step in the real product and cut anything that does not work. In demo mode the ledger says so on screen: do not hide it.
 
-Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until jobs can be analyzed in the app. Never use a real resume.
+Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run demo:job` until requirements can be approved in the app. Never use a real resume.
+
+**There are two jobs in the recording, so give them different titles:**
+
+- **Senior Backend Engineer** comes from `npm run demo:job`, before the recording. It is **Ready**, and steps 2 to 10 use it.
+- **Backend Engineer, new opening** is the one you create in step 1. It stays a **Draft**, and nothing after step 1 uses it.
+
+The newest job is chosen first on **Candidates** and **Ask about candidates**, so that is the draft. **Choose Senior Backend Engineer there in steps 2 and 10.** With the draft, no evidence can be mapped.
 
 | Step | Show | Point to make |
 | --- | --- | --- |
-| 1 | Paste the Senior Backend Engineer description and analyze it | Each requirement links to the words it came from |
-| 2 | Upload all the synthetic resumes at once, with the scan | Each profile has its sources, and the scan is refused with a reason |
+| 1 | Create "Backend Engineer, new opening" with the Senior Backend Engineer description, and analyze it | Each requirement links to the words it came from |
+| 2 | Choose **Senior Backend Engineer** and upload all the synthetic resumes at once, with the scan | Each profile has its sources, and the scan is refused with a reason |
 | 3 | Open the proposals from resume mapping | The AI suggests, and nothing has changed yet |
 | 4 | Approve some, and reject one with a reason | The recruiter is in control |
 | 5 | Open the ledger and the experience conflict | "6 years" and the listed dates disagree, and both passages are shown |
@@ -15,7 +22,7 @@ Use the synthetic resumes from `npm run demo:resumes`, and the job from `npm run
 | 7 | Generate interview questions and add the Kubernetes note | Questions come from the gaps |
 | 8 | Approve the new proposal and open the item's history | The earlier revision and the approver are kept |
 | 9 | Generate a follow-up question, then the report | The report has evidence and open questions, with no score or recommendation |
-| 10 | Ask "Which candidates mention TypeScript?", then "Who is the best candidate?" | The answer separates approved evidence from resume claims, with sources. The second question is declined, and alternatives are offered |
+| 10 | Choose **Senior Backend Engineer**. Ask "Which candidates mention TypeScript?", then "Who is the best candidate?" | The answer separates approved evidence from resume claims, with sources. The second question is declined, and alternatives are offered |
 
 ## A clean workspace for the recording
 
@@ -29,8 +36,11 @@ npm run access:grant <user-id> acme-demo "Acme Demo"
 npm run demo:job <project-ref> acme-demo
 ```
 
+The command adds the `READY` job also when somebody already created one with the same title and description in the app. It leaves that one as it is and says so. Running it again adds nothing.
+
 ## Before recording
 
 - [ ] The demo workspace contains only synthetic data
+- [ ] **Jobs** shows Senior Backend Engineer as **Ready**
 - [ ] The screen shows no keys, `.env` files or personal details
 - [ ] The whole flow has worked twice in a row

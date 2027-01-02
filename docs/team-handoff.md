@@ -60,9 +60,9 @@ Before asking for the approval:
 
 `GET /jobs` and `GET /jobs/:jobId` are implemented in #3, because the candidate screens need them. **Please do not write them again:** extend `job.service.ts` and `job.repository.ts`. `POST /jobs` is not part of #3: Abhijit's job management work (`feature/abhijit-job-management`) adds it to the same two files, with the screens to list, create and open jobs. It is not in `main` yet.
 
-**Analyzing jobs is not built, and is still Abhijit's.** The job page has an "Analyze JD" button, but `POST /jobs/:jobId/analyze` answers `501 NOT_IMPLEMENTED`, and the JD Analyzer agent has no prompt. Its mock returns the same fixed requirements for every description. No endpoint or screen approves requirements either, so a job created in the app stays `DRAFT`.
+**Analyzing jobs is built, approving the result is not.** `POST /jobs/:jobId/analyze` saves requirements that quote the description, with a prompt and a mock that reads the text. See [how the analysis works](job-requirements-contract.md#how-the-analysis-works). It needs no migration. The prompt has not been tried on a live model. No endpoint or screen approves requirements yet, so a job created in the app stays `DRAFT`.
 
-**The job page already follows the approval rule below.** An analyzed job stays `DRAFT`, and the page shows its requirements as "Awaiting approval". It calls requirements approved only when the job is `READY`, and it does not offer another analysis for a job that has them. This is the display only, tested with simulated API answers: nothing in the app can analyze or approve a job yet.
+**The job page already follows the approval rule below.** An analyzed job stays `DRAFT`, and the page shows its requirements as "Awaiting approval". It calls requirements approved only when the job is `READY`, and it offers another analysis only until then. It also shows how many requirements were discarded. `e2e-auth/analyze-job-api.spec.ts` tests the analysis against the real API, and the other job page tests simulate its answers.
 
 The rules for saved requirements are in [job-requirements-contract.md](job-requirements-contract.md). The three that matter most:
 
@@ -76,7 +76,7 @@ Built by Garvit on `feature/garvit-interview-studio`, on top of #4. Pages: `/int
 
 **What Abhijit's work needs to keep for them to work:**
 
-- **Save requirements with the rules in [job-requirements-contract.md](job-requirements-contract.md).** Interviews only need a `READY` job with requirements. Until jobs can be analyzed and approved in the app, only `npm run demo:job` adds one.
+- **Save requirements with the rules in [job-requirements-contract.md](job-requirements-contract.md).** Interviews only need a `READY` job with requirements. Until requirements can be approved in the app, only `npm run demo:job` adds one.
 - **Keep requirement IDs.** Questions, evidence and saved reports point to them. Labels can change.
 - **The shell:** keep the `/interviews` and `/reports` links as they are in #2.
 - **The dashboard** can use `GET /interviews`, `GET /evidence-proposals?reviewStatus=proposed` and `GET /audit-events`. All three are ready, so please do not add new endpoints for them.
@@ -119,7 +119,6 @@ Ownership was confirmed on 2 January 2027. See [delivery-readiness.md](delivery-
 
 | What | Owner |
 | --- | --- |
-| JD Analyzer. **Not implemented:** the prompt, a mock that reads the description, and `POST /jobs/:jobId/analyze`. The job page is ready for it, including an analyzed `DRAFT` job | Abhijit |
 | Requirement approval. **Not implemented:** the endpoint, its screen and the `JOB_REQUIREMENTS_APPROVED` [migration](job-requirements-contract.md#recording-the-approval) | Abhijit. Agree on the endpoint and the migration with Garvit first |
 | Recruiter dashboard. **Not implemented:** the page is a placeholder | Abhijit |
 | Live AI evaluation | Garvit |

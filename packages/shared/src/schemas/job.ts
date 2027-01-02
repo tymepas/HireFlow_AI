@@ -5,6 +5,19 @@ import { boundedText, IdSchema, TimestampsSchema } from "./common.js";
 export const JobStatusSchema = z.enum(["DRAFT", "ANALYZING", "READY", "FAILED", "ARCHIVED"]);
 export type JobStatus = z.infer<typeof JobStatusSchema>;
 
+/**
+ * The API stops waiting for the AI service after this long, whatever the service asks for,
+ * such as a long Retry-After. Clients must wait longer, because the result is saved after it.
+ */
+export const ANALYSIS_DEADLINE_MS = 9 * 60_000;
+
+/**
+ * An ANALYZING job that has not changed for this long was abandoned, for example by a
+ * server that stopped, and may be analyzed again. Longer than ANALYSIS_DEADLINE_MS and the
+ * time it takes to save a result, so that an active analysis is never taken over.
+ */
+export const ANALYSIS_ABANDONED_AFTER_MS = 12 * 60_000;
+
 export const JobSchema = z.object({
   id: IdSchema,
   workspaceId: IdSchema,

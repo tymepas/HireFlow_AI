@@ -10,6 +10,7 @@ import * as evidence from "../services/evidence-mapping.service.js";
 import * as review from "../services/evidence-review.service.js";
 import { getHealth } from "../services/health.service.js";
 import * as interviews from "../services/interview.service.js";
+import { analyzeJob } from "../services/job-analysis.service.js";
 import * as jobs from "../services/job.service.js";
 import { createReport, getReport } from "../services/report.service.js";
 import { processCandidate } from "../services/resume-processing.service.js";
@@ -36,6 +37,9 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
     mount(endpoints.listJobs, ({ workspaceId, query }) => jobs.listJobs(prisma, workspaceId, query));
     mount(endpoints.getJob, ({ workspaceId, params }) =>
       jobs.getJob(prisma, workspaceId, params.jobId),
+    );
+    mount(endpoints.analyzeJob, ({ workspaceId, user, requestId, params, body }) =>
+      analyzeJob(backend, { workspaceId, userId: user.id, requestId }, params.jobId, body),
     );
 
     mount(endpoints.uploadResumes, ({ workspaceId, user, requestId, params, files, signal }) =>

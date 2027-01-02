@@ -9,6 +9,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
   type ReactNode,
@@ -18,15 +19,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/features/auth";
+import { ApiRequestError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import {
   acknowledge,
   discardDraft,
   draftOwner,
+  hasSent,
+  isUnresolved,
   keepDraft,
+  markConflict,
   markCreated,
   markRefused,
   markSent,
+  onCreated,
+  readCreated,
   readDraft,
   readWarnings,
   type Submission,
@@ -64,12 +71,49 @@ export function CreateJobForm() {
   const [dismissed, setDismissed] = useState<Submission | null>(null);
   const dismissedNote = useRef<HTMLParagraphElement>(null);
   const [submitted, setSubmitted] = useState(false);
-  const [pending, setPending] = useState(false);
+  /** The idempotency key of the request that this form is waiting for. */
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const pending = pendingKey !== null;
   const [refusal, setRefusal] = useState<{ fields: JobErrors; message: string | null } | null>(null);
   const [file, setFile] = useState<{ ok: boolean; message: string } | null>(null);
+  /** The name of the file that is being read. */
+  const [reading, setReading] = useState<string | null>(null);
+  // The read whose text may still be used. A newer file or an edit takes its place.
+  const currentRead = useRef<symbol | null>(null);
   // State updates wait for a render. This stops a second click before that.
   const sending = useRef(false);
   const mounted = useRef(false);
+
+  // An earlier form's request can succeed while this one is open. This renders before the
+  // next click or key, so that what was already created cannot be sent once more.
+  const created = useSyncExternalStore(
+    onCreated,
+    () => readCreated(owner),
+    () => readCreated(null),
+  );
+  const [seen, setSeen] = useState(created);
+  const [confirmed, setConfirmed] = useState<readonly Submission[]>([]);
+  if (created !== seen) {
+    setSeen(created);
+    // Not the job that this form is creating: that one opens the list.
+    const late = created.filter(
+      (submission) => !seen.includes(submission) && submission.idempotencyKey !== pendingKey,
+    );
+    if (late.length > 0) {
+      const keys = new Set(late.map(({ idempotencyKey }) => idempotencyKey));
+      setConfirmed((current) => [...current, ...late]);
+      setUnconfirmed((current) => current.filter((other) => !keys.has(other.idempotencyKey)));
+      // Details that were changed since are another job, and stay.
+      if (owner && !pending && late.some((submission) => hasSent(submission, owner, values))) {
+        setValues(EMPTY);
+        setDraft(null);
+        setRestored(false);
+        setSubmitted(false);
+        setRefusal(null);
+        setFile(null);
+      }
+    }
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -125,6 +169,8 @@ export function CreateJobForm() {
     event.preventDefault();
     // RequireAuth shows this form to signed-in members only, so there is an owner.
     if (sending.current || !owner) return;
+    // The text on the page is about to be replaced. The note about the file says so.
+    if (currentRead.current) return;
     setSubmitted(true);
     setRefusal(null);
     if (!result.ok) {
@@ -134,22 +180,30 @@ export function CreateJobForm() {
 
     const { job } = result;
     sending.current = true;
-    setPending(true);
     setDismissed(null);
+    setConfirmed([]);
     const submission = markSent(owner, values);
+    setPendingKey(submission.idempotencyKey);
     try {
-      await withTimeout((signal) => api(endpoints.createJob, { body: job, signal }));
+      const body = { ...job, idempotencyKey: submission.idempotencyKey };
+      await withTimeout((signal) => api(endpoints.createJob, { body, signal }));
     } catch (error) {
+      // An earlier request with the same key has succeeded meanwhile, so the job exists.
+      if (!isUnresolved(submission)) {
+        if (mounted.current) router.replace("/jobs");
+        return;
+      }
       const failure = explainFailure(error);
       if (failure.kind === "refused") {
-        markRefused(submission);
+        const isConflict = error instanceof ApiRequestError && error.code === "CONFLICT";
+        (isConflict ? markConflict : markRefused)(submission);
         setRefusal(failure);
         focusFirst(failure.fields);
       }
       // An earlier request may have worked, even when the server refuses this one.
       setUnconfirmed(readWarnings(owner));
       sending.current = false;
-      setPending(false);
+      setPendingKey(null);
       return;
     }
     // The form stays locked while the list opens.
@@ -157,15 +211,25 @@ export function CreateJobForm() {
     if (mounted.current) router.replace("/jobs");
   };
 
+  const stopReading = () => {
+    currentRead.current = null;
+    setReading(null);
+  };
+
   const chooseFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.target;
     const chosen = input.files?.[0];
-    if (!chosen) return;
-    const read = await readDescriptionFile(chosen);
     // Lets the same file be chosen again after it is corrected.
     input.value = "";
-    // The job was submitted before the file had been read.
-    if (sending.current) return;
+    if (!chosen || sending.current) return;
+    const thisRead = Symbol();
+    currentRead.current = thisRead;
+    setReading(chosen.name);
+    setFile(null);
+    const read = await readDescriptionFile(chosen);
+    // Another file was chosen, or the description was edited. Both are newer than this.
+    if (currentRead.current !== thisRead) return;
+    stopReading();
     if (read.ok) change("description", read.text);
     setFile({
       ok: read.ok,
@@ -266,11 +330,20 @@ export function CreateJobForm() {
             accept=".txt,text/plain"
             disabled={pending}
             aria-invalid={file && !file.ok ? true : undefined}
-            aria-describedby={cn(`${id}-file-hint`, file && `${id}-file-note`)}
+            aria-describedby={cn(`${id}-file-hint`, (file || reading !== null) && `${id}-file-note`)}
             className="absolute inset-0 size-full cursor-pointer opacity-0"
             onChange={(event) => void chooseFile(event)}
           />
         </div>
+        {reading !== null && (
+          <p
+            id={`${id}-file-note`}
+            role="status"
+            className="text-sm [overflow-wrap:anywhere] text-muted-foreground"
+          >
+            Reading {reading}… You can create the job after that. To stop it, edit the description.
+          </p>
+        )}
         {file &&
           (file.ok ? (
             <p
@@ -290,6 +363,7 @@ export function CreateJobForm() {
           className="max-h-[32rem] min-h-60 aria-invalid:border-destructive aria-invalid:ring-destructive/20"
           onChange={(event) => {
             change("description", event.target.value);
+            stopReading();
             setFile(null);
           }}
         />
@@ -313,6 +387,26 @@ export function CreateJobForm() {
             onDismiss={() => dismiss(submission)}
           />
         ))}
+      {/* Always on the page, so that screen readers announce what is added to it. */}
+      <div
+        role="status"
+        className={confirmed.length > 0 ? "space-y-1 rounded-md border p-3 text-sm" : "sr-only"}
+      >
+        {confirmed.map(({ id: key, title }) => (
+          <p key={key} className="[overflow-wrap:anywhere]">
+            <span className="font-medium">Job created:</span> “{title}”, which you sent earlier.
+          </p>
+        ))}
+        {confirmed.length > 0 && (
+          <Link
+            href="/jobs"
+            target="_blank"
+            className="inline-block font-medium text-accent-foreground underline underline-offset-4"
+          >
+            See the list of jobs in a new tab
+          </Link>
+        )}
+      </div>
       <p ref={dismissedNote} tabIndex={-1} className="sr-only">
         {dismissed &&
           `Warning about “${dismissed.title}” dismissed. This does not confirm that the job was created.`}
@@ -349,7 +443,8 @@ export function CreateJobForm() {
         {/* Not `disabled`, which would take the keyboard focus away from the button. */}
         <Button
           type="submit"
-          aria-disabled={pending || undefined}
+          aria-disabled={pending || reading !== null || undefined}
+          aria-describedby={reading === null ? undefined : `${id}-file-note`}
           className="h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           onClick={(event) => {
             // The second click of a double click that dismissed a warning. This button can
@@ -378,7 +473,8 @@ function UnconfirmedWarning({ title, onDismiss }: { title: string; onDismiss: ()
         >
           Check the list of jobs in a new tab
         </Link>{" "}
-        for “{title}” before you try again, so that you do not create it twice.
+        for “{title}” before you try again with other details, because that creates another job.
+        Sending the same details again is safe: it does not create a second job.
       </p>
       <Button
         type="button"

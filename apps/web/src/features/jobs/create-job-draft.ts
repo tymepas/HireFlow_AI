@@ -1,9 +1,11 @@
 import type { JobValues } from "./create-job-input";
+import { entryFor, forgetKey, keyFor } from "./create-job-key";
 
 /**
  * What the form must remember after it leaves the page. All of it lives in this tab's
- * memory only and is never stored, so a reload clears it. Everything belongs to one
- * user in one workspace, and is only given back to them.
+ * memory only and is never stored, so a reload clears it, except the idempotency keys
+ * in create-job-key.ts. Everything belongs to one user in one workspace, and is only
+ * given back to them.
  */
 export const draftOwner = (userId: string, workspaceId: string) => `${userId}:${workspaceId}`;
 
@@ -13,6 +15,10 @@ export interface Submission {
   readonly id: number;
   readonly owner: string;
   readonly title: string;
+  /** Sent along, and shared by all requests that can only create one job between them. */
+  readonly idempotencyKey: string;
+  /** Tells whether other details are the same, without keeping the text. */
+  readonly entry: string;
 }
 
 /** Text that is not a job yet. One at a time, so another user's form replaces it. */
@@ -34,6 +40,11 @@ const unresolved = new Map<string, readonly Submission[]>();
  * yet whether the job exists, so they stay unresolved.
  */
 const acknowledged = new WeakSet<Submission>();
+
+/** Requests that are known to have created a job, by owner, oldest first. */
+const created = new Map<string, readonly Submission[]>();
+const NONE: readonly Submission[] = [];
+const createdListeners = new Set<() => void>();
 let lastId = 0;
 
 const unresolvedFor = (owner: string) => unresolved.get(owner) ?? [];
@@ -48,6 +59,23 @@ const needsWarning = (submission: Submission) =>
 /** The requests to warn about: unresolved, and not dismissed by the user. */
 export const readWarnings = (owner: string | null): readonly Submission[] =>
   owner ? unresolvedFor(owner).filter(needsWarning) : [];
+
+/**
+ * For useSyncExternalStore. A request can succeed after its form has left the page, and a
+ * form that is open by then must not offer the same details again.
+ */
+export function onCreated(listener: () => void): () => void {
+  createdListeners.add(listener);
+  return () => void createdListeners.delete(listener);
+}
+
+/** The same array until another job of this owner is created. */
+export const readCreated = (owner: string | null): readonly Submission[] =>
+  (owner ? created.get(owner) : undefined) ?? NONE;
+
+/** Whether this request sent these details, for the same user and workspace. */
+export const hasSent = (submission: Submission, owner: string, values: JobValues) =>
+  submission.entry === entryFor(owner, values);
 
 /** The user accepts not knowing what happened to this one request. */
 export function acknowledge(submission: Submission): void {
@@ -83,7 +111,13 @@ export function discardDraft(): void {
  * next one must know that the job may already exist.
  */
 export function markSent(owner: string, values: JobValues): Submission {
-  const submission = { id: ++lastId, owner, title: values.title.trim() };
+  const submission = {
+    id: ++lastId,
+    owner,
+    title: values.title.trim(),
+    idempotencyKey: keyFor(owner, values),
+    entry: entryFor(owner, values),
+  };
   draft = { owner, values, sent: submission };
   unresolved.set(owner, [...unresolvedFor(owner), submission]);
   return submission;
@@ -98,11 +132,33 @@ function settle(submission: Submission): void {
   );
 }
 
-/** The server refused this request. Its text stays, for another try. */
+/**
+ * The server refused this request. Its text stays, for another try, and so does its key,
+ * because an earlier request with the same key may have worked.
+ */
 export const markRefused = settle;
 
-/** The server created this job, so its text is done with. */
-export function markCreated(submission: Submission): void {
+/** The key belongs to a job with other details, so it is of no use for these. */
+export function markConflict(submission: Submission): void {
   settle(submission);
-  if (draft?.sent === submission) draft = null;
+  forgetKey(submission.idempotencyKey);
+}
+
+/**
+ * The server created this job, so its text is done with, also when it was typed again. So
+ * are other requests with the same key: whatever happened to them, this is the only job they
+ * can have created. Forms that are open are told.
+ */
+export function markCreated(submission: Submission): void {
+  // Another request with the same key was first. Anything newer is about another job.
+  if (!isUnresolved(submission)) return;
+  const { owner, idempotencyKey } = submission;
+  unresolved.set(
+    owner,
+    unresolvedFor(owner).filter((other) => other.idempotencyKey !== idempotencyKey),
+  );
+  forgetKey(idempotencyKey);
+  if (draft?.owner === owner && hasSent(submission, owner, draft.values)) draft = null;
+  created.set(owner, [...readCreated(owner), submission]);
+  for (const listener of createdListeners) listener();
 }

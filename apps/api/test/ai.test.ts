@@ -11,13 +11,14 @@ import { AGENT_NAMES, type AgentName, type AiProvider } from "../src/ai/provider
 import { createLogger } from "../src/config/logger.js";
 import { Orchestrator } from "../src/orchestration/orchestrator.js";
 import { UNTRUSTED_CONTENT_RULES, wrapUntrusted } from "../src/prompts/untrusted.js";
+import { withDeadline } from "../src/utils/deadline.js";
 import { testEnv } from "./helpers.js";
 
 const logger = createLogger({ NODE_ENV: "test" });
 const jobInput = {
   jobId: "00000002-0000-4000-8000-000000000001",
   title: "Engineer",
-  description: "Build things",
+  description: "Required\n- Build things",
 };
 
 describe("provider selection", () => {
@@ -35,7 +36,7 @@ describe("provider selection", () => {
 const requirementId = "00000003-0000-4000-8000-000000000001";
 const source = { id: "00000005-0000-4000-8000-000000000001", text: resumeText };
 const mockInputs: Record<AgentName, unknown> = {
-  "jd-analyzer": {},
+  "jd-analyzer": jobInput,
   "interview-intelligence": {
     mode: "INITIAL",
     count: 3,
@@ -56,15 +57,9 @@ const mockInputs: Record<AgentName, unknown> = {
 };
 
 describe("agent contracts", () => {
-  it("cover every agent, and say which ones have a prompt", () => {
+  it("cover every agent, each with a prompt", () => {
     expect(agentContracts.map((agent) => agent.name)).toEqual([...AGENT_NAMES]);
-    const ready = agentContracts.filter((agent) => agent.buildPrompt !== null);
-    expect(ready.map((agent) => agent.name)).toEqual([
-      "resume-intelligence",
-      "evidence-mapping",
-      "interview-intelligence",
-      "candidate-query",
-    ]);
+    expect(agentContracts.every((agent) => agent.buildPrompt !== null)).toBe(true);
   });
 
   it.each(agentContracts.map((agent) => [agent.name, agent] as const))(
@@ -112,11 +107,12 @@ describe("orchestrator", () => {
     expect(result.data.requirements.length).toBeGreaterThan(0);
   });
 
-  it("refuses to run an unimplemented agent in live mode", async () => {
+  it("refuses to run an agent without a prompt in live mode", async () => {
+    const agent = { ...jdAnalyzerAgent, buildPrompt: null };
     const generateStructured = vi.fn();
     const live = { mode: "live", generateStructured } as unknown as AiProvider;
     await expect(
-      new Orchestrator(live, logger).run(jdAnalyzerAgent, jobInput, { requestId: "test" }),
+      new Orchestrator(live, logger).run(agent, jobInput, { requestId: "test" }),
     ).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
     expect(generateStructured).not.toHaveBeenCalled();
   });
@@ -134,7 +130,7 @@ describe("orchestrator", () => {
     const provider = new MockProvider();
     const spy = vi.spyOn(provider, "generateStructured");
     await new Orchestrator(provider, sink).run(agent, jobInput, { requestId: "test" });
-    expect(spy.mock.calls[0]?.[0]).toMatchObject({ system: "rules", prompt: "Build things" });
+    expect(spy.mock.calls[0]?.[0]).toMatchObject({ system: "rules", prompt: jobInput.description });
     expect(output).toContain("jd-analyzer");
     expect(output).not.toContain("Build things");
   });
@@ -189,6 +185,37 @@ describe("AnthropicProvider with a fake client", () => {
     await expect(providerWith(cut).generateStructured(request)).rejects.toMatchObject({
       code: "AI_INVALID_OUTPUT",
     });
+  });
+});
+
+describe("withDeadline", () => {
+  const late = () => new Error("late");
+
+  it("ends at the deadline, even if the work ignores the signal", async () => {
+    let signal: AbortSignal | undefined;
+    const work = withDeadline(20, late, (given) => {
+      signal = given;
+      return new Promise(() => {});
+    });
+    await expect(work).rejects.toThrow("late");
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("passes on a result or an error, and then leaves the signal alone", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const work = (result: Promise<string>) => (given: AbortSignal) => {
+        signal = given;
+        return result;
+      };
+      expect(await withDeadline(20, late, work(Promise.resolve("done")))).toBe("done");
+      await expect(withDeadline(20, late, work(Promise.reject(new Error("broken"))))).rejects.toThrow("broken");
+      expect(vi.getTimerCount()).toBe(0);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

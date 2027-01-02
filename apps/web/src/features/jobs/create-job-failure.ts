@@ -31,6 +31,10 @@ export function explainFailure(error: unknown): CreateJobFailure {
       return refused(
         "You do not have access to this workspace. Ask your administrator to check your access.",
       );
+    case "CONFLICT":
+      return refused(
+        "An earlier try already created a job, and its details are different. Check the list of jobs. If you still need this one, create it again.",
+      );
     case "PAYLOAD_TOO_LARGE":
       return refused("This is too large for the server to accept. Shorten the description.");
     case "NOT_IMPLEMENTED":

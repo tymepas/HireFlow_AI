@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { SourceDocumentSchema, type ResumeUploadResponse } from "@hireflow/shared";
+import { SourceDocumentSchema, type JobStatus, type ResumeUploadResponse } from "@hireflow/shared";
 import type { Logger } from "pino";
 import { DocumentRejectedError, extractDocument, safeFileName } from "../documents/extract.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
@@ -12,7 +12,7 @@ import {
   type CandidateWithDetail,
 } from "../repositories/candidate.repository.js";
 import { ensureLedger } from "../repositories/evidence.repository.js";
-import { findJobWithRequirements, type JobWithRequirements } from "../repositories/job.repository.js";
+import { findJobWithRequirements, lockJobForLedger } from "../repositories/job.repository.js";
 import { AppError } from "../utils/errors.js";
 import { toCandidate } from "./candidate.service.js";
 import { documentPath, type DocumentStorage } from "./document-storage.service.js";
@@ -24,6 +24,17 @@ interface Dependencies {
   logger: Logger;
 }
 type Result = ResumeUploadResponse["results"][number];
+
+/**
+ * Any job that exists and is not archived takes resumes. So does one that is being analyzed:
+ * an analysis never replaces requirements that a ledger refers to.
+ */
+function assertTakesResumes<T extends { status: JobStatus }>(job: T | null): asserts job is T {
+  if (!job) throw new AppError("NOT_FOUND", "Job not found");
+  if (job.status === "ARCHIVED") {
+    throw new AppError("CONFLICT", "This job is archived, so resumes cannot be added to it");
+  }
+}
 
 /**
  * Stores each resume and creates its candidate and ledger. Files are handled one
@@ -40,13 +51,13 @@ export async function uploadResumes(
   files: UploadedFile[],
   signal: AbortSignal,
 ): Promise<ResumeUploadResponse> {
-  const job = await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId);
-  if (!job) throw new AppError("NOT_FOUND", "Job not found");
+  // Only to refuse early. Reading files takes a while, so each save checks the job again.
+  assertTakesResumes(await findJobWithRequirements(dependencies.prisma, context.workspaceId, jobId));
 
   const results: Result[] = [];
   for (const file of files) {
     signal.throwIfAborted();
-    results.push(await acceptFile(dependencies, context, job, file, signal));
+    results.push(await acceptFile(dependencies, context, jobId, file, signal));
   }
   return { results };
 }
@@ -54,7 +65,7 @@ export async function uploadResumes(
 async function acceptFile(
   { prisma, storage, logger }: Dependencies,
   context: AuditContext,
-  job: JobWithRequirements,
+  jobId: string,
   file: UploadedFile,
   signal: AbortSignal,
 ): Promise<Result> {
@@ -83,7 +94,7 @@ async function acceptFile(
   const known = await findCandidateByResume(prisma, workspaceId, sha256);
   // The last moment at which nothing has been written yet.
   signal.throwIfAborted();
-  if (known) return (await addToJob(prisma, context, job, known, fileName)) ?? reject("DUPLICATE");
+  if (known) return (await addToJob(prisma, context, jobId, known, fileName)) ?? reject("DUPLICATE");
 
   const candidateId = randomUUID();
   const documentId = randomUUID();
@@ -137,7 +148,7 @@ async function acceptFile(
       await createLedger(
         tx,
         context,
-        job,
+        jobId,
         candidateId,
         {
           action: "CANDIDATE_CREATED",
@@ -171,25 +182,28 @@ async function acceptFile(
 async function addToJob(
   prisma: PrismaClient,
   context: AuditContext,
-  job: JobWithRequirements,
+  jobId: string,
   candidate: CandidateWithDetail,
   fileName: string,
 ): Promise<Result | null> {
-  if (candidate.ledgers.some((ledger) => ledger.jobId === job.id)) return null;
-  await prisma.$transaction((tx) => createLedger(tx, context, job, candidate.id));
+  if (candidate.ledgers.some((ledger) => ledger.jobId === jobId)) return null;
+  await prisma.$transaction((tx) => createLedger(tx, context, jobId, candidate.id));
   return accepted(candidate, fileName);
 }
 
+/** Throws when the job no longer takes resumes, so that the caller's transaction saves nothing. */
 async function createLedger(
   tx: Parameters<typeof ensureLedger>[0],
   context: AuditContext,
-  job: JobWithRequirements,
+  jobId: string,
   candidateId: string,
   ...earlierEvents: NewAuditEvent[]
 ) {
+  const job = await lockJobForLedger(tx, context.workspaceId, jobId);
+  assertTakesResumes(job);
   const { ledgerId } = await ensureLedger(
     tx,
-    { workspaceId: context.workspaceId, jobId: job.id, candidateId },
+    { workspaceId: context.workspaceId, jobId, candidateId },
     job.requirements.map((requirement) => requirement.id),
   );
   await recordAudit(tx, context, ...earlierEvents, {

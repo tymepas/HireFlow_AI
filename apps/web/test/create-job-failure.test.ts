@@ -68,6 +68,7 @@ describe("explainFailure", () => {
     ["UNAUTHENTICATED", 401],
     ["WORKSPACE_REQUIRED", 400],
     ["FORBIDDEN", 403],
+    ["CONFLICT", 409],
     ["PAYLOAD_TOO_LARGE", 413],
     ["NOT_IMPLEMENTED", 501],
     ["NOT_CONFIGURED", 503],

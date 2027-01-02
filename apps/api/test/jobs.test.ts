@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { buildPath, endpoints, JobSchema } from "@hireflow/shared";
 import { fixtureIds } from "@hireflow/shared/fixtures";
 import request from "supertest";
@@ -67,6 +68,8 @@ const snapshot = async () => ({
   jobs: await database.prisma.job.findMany({ orderBy: { id: "asc" } }),
   audit: await database.prisma.auditEvent.findMany({ orderBy: { id: "asc" } }),
 });
+
+const seededJobs = () => database.prisma.job.count({ where: { workspaceId: workspace, title: { not: valid.title } } });
 
 describe("creating a job", () => {
   it("returns the saved job itself, as a draft", async () => {
@@ -154,6 +157,109 @@ describe("creating a job", () => {
   });
 });
 
+describe("repeating a request with its idempotency key", () => {
+  const keyed = () => ({ ...valid, idempotencyKey: randomUUID() });
+
+  it("returns the job that the first request created, and records it once", async () => {
+    const body = keyed();
+    // As if this answer was lost on the way.
+    const first = await create(body);
+    const again = await create(body);
+    expect([first.status, again.status]).toEqual([201, 201]);
+    expect(again.body).toEqual(first.body);
+    expect(JobSchema.strict().safeParse(first.body).success).toBe(true);
+    expect(await listIds()).toHaveLength(1 + (await seededJobs()));
+    expect(await database.prisma.auditEvent.count()).toBe(1);
+  });
+
+  it("creates one job when the requests arrive at the same time", async () => {
+    const body = keyed();
+    const auth = await headers();
+    const answers = await Promise.all(Array.from({ length: 5 }, () => create(body, auth)));
+    expect(answers.map(({ status }) => status)).toEqual([201, 201, 201, 201, 201]);
+    expect(new Set(answers.map((answer) => answer.body.id)).size).toBe(1);
+    expect(await database.prisma.auditEvent.count()).toBe(1);
+  });
+
+  it("returns the job as it is now", async () => {
+    const body = keyed();
+    const { body: job } = await create(body);
+    await database.prisma.job.update({ where: { id: job.id }, data: { status: "READY" } });
+    expect((await create(body)).body).toMatchObject({ id: job.id, status: "READY" });
+  });
+
+  it("creates another job for a new key, also with the same details", async () => {
+    const [first, second] = [await create(keyed()), await create(keyed())];
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(first.body.id).not.toBe(second.body.id);
+  });
+
+  it("treats details that differ only in spaces around them as the same", async () => {
+    const body = keyed();
+    const first = await create(body);
+    expect((await create({ ...body, title: ` ${body.title}\n` })).body.id).toBe(first.body.id);
+  });
+
+  it.each(["title", "department", "location", "description"])("refuses the key with another %s", async (field) => {
+    const body = keyed();
+    await create(body);
+    const before = await snapshot();
+    const res = await create({ ...body, [field]: "Something else" });
+    expect([res.status, res.body.error.code]).toEqual([409, "CONFLICT"]);
+    expect(JSON.stringify(res.body)).not.toContain("Zephyr");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("returns the same job for emoji and other scripts, and stores them unchanged", async () => {
+    const details = {
+      title: "👩‍💻 इंजीनियर 𠮷",
+      department: "मंच ❤️",
+      location: "東京 🇯🇵",
+      // Two ways to write the same letter, which must not become one.
+      description: "Inge\u0301nieur, Ing\u00E9nieur\r\n\u200Fמהנדס\u200F a\uFFFDb",
+    };
+    const body = { ...details, idempotencyKey: randomUUID() };
+    const first = await create(body);
+    const again = await create(body);
+    expect([first.status, again.status]).toEqual([201, 201]);
+    expect(again.body).toEqual(first.body);
+    expect(first.body).toMatchObject(details);
+    expect(await database.prisma.job.findUniqueOrThrow({ where: { id: first.body.id } })).toMatchObject(details);
+  });
+
+  it("refuses half an emoji every time, instead of saving other text", async () => {
+    const before = await snapshot();
+    const body = { ...keyed(), title: "Engineer \uD83D" };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = await create(body);
+      expect([res.status, res.body.error.code]).toEqual([400, "VALIDATION_ERROR"]);
+    }
+    expect(await snapshot()).toEqual(before);
+    // The key was not used up, so the corrected text can have it.
+    expect((await create({ ...body, title: "Engineer 👩" })).status).toBe(201);
+  });
+
+  it("keeps keys apart by user and by workspace", async () => {
+    const body = keyed();
+    const first = await create(body);
+    // A colleague in the same workspace, and the same colleague in another one.
+    await database.prisma.workspaceMember.create({
+      data: { workspaceId: workspace, userId: testUsers.outsider.id },
+    });
+    const colleague = await create(body, await headers(testUsers.outsider));
+    const elsewhere = await create(body, await headers(testUsers.outsider, otherWorkspace));
+    expect([first.status, colleague.status, elsewhere.status]).toEqual([201, 201, 201]);
+    expect(new Set([first, colleague, elsewhere].map((answer) => answer.body.id)).size).toBe(3);
+    expect(elsewhere.body.workspaceId).toBe(otherWorkspace);
+  });
+
+  it("does not let a key choose or reveal a job's ID", async () => {
+    const res = await create({ ...valid, idempotencyKey: fixtureIds.job });
+    expect(res.status).toBe(201);
+    expect(res.body.id).not.toBe(fixtureIds.job);
+  });
+});
+
 describe("the audit event", () => {
   it("records once who created which job, in which request", async () => {
     const res = await create(valid, { ...(await headers()), "x-request-id": "create-job-request" });
@@ -232,6 +338,17 @@ describe("invalid requests", () => {
     ],
     ["a title that is too long", { ...valid, title: "a".repeat(201) }, "body.title"],
     ["a NUL in the title", { ...valid, title: "a\0b" }, "body.title"],
+    ["an invisible department", { ...valid, department: "\u00AD" }, "body.department"],
+    ["an invisible location", { ...valid, location: "\u3164" }, "body.location"],
+    ["a title that is only a soft hyphen", { ...valid, title: "\u00AD" }, "body.title"],
+    ["a title that is only a Hangul filler", { ...valid, title: "\u3164" }, "body.title"],
+    ["a key that is not a UUID", { ...valid, idempotencyKey: "again" }, "body.idempotencyKey"],
+    ...(["title", "department", "location", "description"] as const).flatMap(
+      (field): [string, object, string][] => [
+        [`half an emoji in the ${field}`, { ...valid, [field]: "a\uD83D" }, `body.${field}`],
+        [`the other half in the ${field}`, { ...valid, [field]: "\uDC69a" }, `body.${field}`],
+      ],
+    ),
     ["an empty department", { ...valid, department: "" }, "body.department"],
     ["a department that is too long", { ...valid, department: "a".repeat(121) }, "body.department"],
     ["a NUL in the department", { ...valid, department: "a\0b" }, "body.department"],

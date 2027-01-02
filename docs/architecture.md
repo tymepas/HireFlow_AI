@@ -99,7 +99,7 @@ A model never answers a question and never sees a candidate. In live mode it wou
 Questions **fail closed**. Code checks each one before and after any model sees it:
 
 1. Rankings, hiring decisions and personal characteristics are declined. **A job's requirements never change this.** "Indian GST filing" can be searched for as a whole, because it is work, but "Indian" cannot, even when a requirement contains it.
-2. Every word must be question wording, a supported status, or a term from the job's requirements or a list of common skills and kinds of work. Otherwise nothing is searched, and the answer names the word. So "Who speaks Hindi?" finds nothing, although no pattern mentions it.
+2. Every word must be question wording, a supported status, or a term from the job's approved requirements or a list of common skills and kinds of work. Only a `READY` job has approved requirements. Otherwise nothing is searched, and the answer names the word. So "Who speaks Hindi?" finds nothing, although no pattern mentions it.
 3. A word that says what people are or have must be a common skill or kind of work: "Who is X?", "Is anyone X?", "X candidates", "people from X", "Who has X?". A requirement is not enough. This catches identity words that no list has. "Who has X experience?" and "Who mentions X?" are about work.
 4. Words such as "not", "except" and "only" are never a topic, because ignoring them would reverse the question.
 5. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
@@ -141,7 +141,7 @@ Each agent is one model call with a strict Zod output schema. TypeScript control
 
 A small helper, `candidate-query`, interprets pool questions. It is not counted among the four, because it never handles evidence.
 
-Resume Intelligence, Evidence Mapping and the question helper have prompts, and mocks that apply word rules to the real input. The question prompt has not been tried on the live model. The other two are contracts with fixed mock output. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
+Every agent has a prompt, and a mock that applies word rules to the real input. The prompts of the JD Analyzer, Interview Intelligence and the question helper have not been tried on the live model. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
 
 The mock rules look at the sentence around a skill, not only its name. They prefer to claim too little:
 

@@ -25,6 +25,9 @@ export class AnthropicProvider implements AiProvider {
   /**
    * The SDK retries rate limits, timeouts and server errors. A request that timed
    * out may still be billed, so use maxRetries 0 where cost must be bounded.
+   *
+   * `timeoutMs` limits one attempt, not the request: before each new attempt the SDK waits
+   * as long as Retry-After asks, up to 24 days. Pass a `signal` to bound all of it.
    */
   static fromApiKey(
     apiKey: string,
@@ -59,13 +62,16 @@ export class AnthropicProvider implements AiProvider {
 
   private async send<T>(request: StructuredRequest<T>) {
     try {
-      return await this.client.messages.parse({
-        model: this.model,
-        max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-        system: request.system,
-        messages: [{ role: "user", content: request.prompt }],
-        output_config: { format: zodOutputFormat(request.schema) },
-      });
+      return await this.client.messages.parse(
+        {
+          model: this.model,
+          max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+          system: request.system,
+          messages: [{ role: "user", content: request.prompt }],
+          output_config: { format: zodOutputFormat(request.schema) },
+        },
+        request.signal ? { signal: request.signal } : undefined,
+      );
     } catch (error) {
       if (error instanceof Anthropic.APIError) {
         throw new AppError("AI_UNAVAILABLE", "The AI service is unavailable. Try again shortly", undefined, {

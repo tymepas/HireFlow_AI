@@ -1,6 +1,6 @@
 "use client";
 
-import { endpoints, type Job, type JobRequirement } from "@hireflow/shared";
+import { endpoints, type Job, type JobDetail, type JobRequirement } from "@hireflow/shared";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef } from "react";
@@ -11,7 +11,8 @@ import { useAuth } from "@/features/auth";
 import { formatDate } from "@/lib/format";
 import { useApiData } from "@/lib/use-api-data";
 import { cn } from "@/lib/utils";
-import { awaitsApproval, canAnalyze, type Notice } from "./analyze-job";
+import { awaitsApproval, canAnalyze, statusOf, WHY_DISCARDED, type Notice } from "./analyze-job";
+import { isPartlyKept, markSources, type Discarded, type Segment } from "./discarded-sources";
 import {
   CATEGORY_LABEL,
   IMPORTANCE_LABEL,
@@ -82,11 +83,12 @@ function JobDetailContent({ jobId }: { jobId: string }) {
     );
   }
 
-  const { phase, notice } = analysis;
+  const { phase, notice, discarded } = analysis;
   const { job, requirements } = analysis.detail;
   // The server may not say so yet, but this page is waiting for an analysis.
-  const status = phase === "analyzing" ? "ANALYZING" : job.status;
-  const mustCheck = analysis.mustCheck || job.status === "ANALYZING";
+  const status = phase === "analyzing" ? "ANALYZING" : statusOf(job);
+  const mustCheck = analysis.mustCheck || statusOf(job) === "ANALYZING";
+  const { segments, markOf } = markSources(job.description, discarded?.sources ?? []);
   return (
     <>
       <div className="space-y-2 [overflow-wrap:anywhere]">
@@ -100,7 +102,7 @@ function JobDetailContent({ jobId }: { jobId: string }) {
                 label={
                   mustCheck
                     ? "Check job status"
-                    : job.status === "DRAFT"
+                    : job.status === "DRAFT" && requirements.length === 0
                       ? "Analyze JD"
                       : "Analyze JD again"
                 }
@@ -118,12 +120,17 @@ function JobDetailContent({ jobId }: { jobId: string }) {
       </div>
       <AnalysisNote phase={phase} notice={notice} />
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
-        <Description text={job.description} />
-        <Requirements
-          status={status}
-          requirements={requirements}
-          unapproved={awaitsApproval(analysis.detail)}
-        />
+        <Description segments={segments} />
+        <div className="space-y-6">
+          <Requirements
+            status={status}
+            requirements={requirements}
+            unapproved={awaitsApproval(analysis.detail)}
+          />
+          {discarded && (
+            <NotAccepted discarded={discarded} markOf={markOf} requirements={requirements} />
+          )}
+        </div>
       </div>
     </>
   );
@@ -213,7 +220,9 @@ function AnalysisNote({ phase, notice }: { phase: Phase; notice: Notice | null }
   );
 }
 
-function Description({ text }: { text: string }) {
+const markId = (mark: number) => `discarded-passage-${mark + 1}`;
+
+function Description({ segments }: { segments: Segment[] }) {
   return (
     <section aria-labelledby="job-description" className="rounded-lg border bg-card shadow-xs">
       <h2
@@ -222,8 +231,28 @@ function Description({ text }: { text: string }) {
       >
         Job description
       </h2>
+      {segments.some(({ mark }) => mark !== null) && (
+        <p className="border-b px-4 py-3 text-sm text-muted-foreground sm:px-5">
+          The <span className="bg-source-highlight text-foreground">highlighted passages</span> are
+          the ones listed under “Not accepted as requirements”.
+        </p>
+      )}
       <p className="max-w-prose px-4 py-5 font-serif text-base leading-[25px] [overflow-wrap:anywhere] whitespace-pre-wrap sm:px-5">
-        {text}
+        {segments.map(({ text, mark }, index) =>
+          mark === null ? (
+            text
+          ) : (
+            // Can take the focus, so that a keyboard or screen reader goes on from here.
+            <mark
+              key={index}
+              id={markId(mark)}
+              tabIndex={-1}
+              className="scroll-mt-24 bg-source-highlight text-inherit outline-none target:ring-2 target:ring-ring"
+            >
+              {text}
+            </mark>
+          ),
+        )}
       </p>
     </section>
   );
@@ -249,7 +278,8 @@ function Requirements({
       {unapproved && (
         <p className="border-b px-4 py-3 text-sm text-muted-foreground sm:px-5">
           <span className="font-medium text-foreground">Awaiting approval.</span> This job stays a
-          draft until a recruiter approves these requirements.
+          draft until a recruiter approves these requirements. Analyzing it again replaces this
+          list, unless evidence or interview questions already depend on it.
         </p>
       )}
       {requirements.length === 0 ? (
@@ -263,6 +293,76 @@ function Requirements({
             <Requirement key={requirement.id} requirement={requirement} />
           ))}
         </ul>
+      )}
+    </section>
+  );
+}
+
+/** What the analysis suggested and the API did not save, in the description's own words. */
+function NotAccepted({
+  discarded: { count, sources },
+  markOf,
+  requirements,
+}: {
+  discarded: Discarded;
+  markOf: (number | null)[];
+  requirements: JobDetail["requirements"];
+}) {
+  return (
+    <section aria-labelledby="not-accepted" className="rounded-lg border bg-card shadow-xs">
+      <h2 id="not-accepted" className="border-b px-4 py-4 text-[17px] leading-6 font-semibold sm:px-5">
+        Not accepted as requirements
+      </h2>
+      <div className="space-y-2 border-b px-4 py-3 text-sm text-muted-foreground last:border-b-0 sm:px-5">
+        <p>
+          <span className="font-medium text-foreground">
+            {count} {count === 1 ? "suggestion was" : "suggestions were"} discarded,
+          </span>{" "}
+          {WHY_DISCARDED}. {count === 1 ? "It is" : "They are"} not part of this job’s requirements.
+        </p>
+        {sources.length === 0 ? (
+          <p>
+            {count === 1 ? "It quoted" : "They quoted"} no text that is in the description, so there
+            is no passage to compare.
+          </p>
+        ) : (
+          <p>
+            Compare {sources.length === 1 ? "this passage" : "these passages"} with the description,
+            in case a real requirement is missing above.
+            {sources.length < count &&
+              " There are fewer passages than suggestions, because some share a passage or quoted no text that is in the description."}{" "}
+            This list is not saved, so it is gone after a reload.
+          </p>
+        )}
+      </div>
+      {sources.length > 0 && (
+        <ol className="divide-y">
+          {sources.map((source, index) => {
+            const mark = markOf[index] ?? null;
+            return (
+              <li key={source.start} className="space-y-2 px-4 py-4 [overflow-wrap:anywhere] sm:px-5">
+                <blockquote className="font-serif text-base leading-[25px] whitespace-pre-line">
+                  {source.excerpt}
+                </blockquote>
+                {source.truncated && (
+                  <p className="text-[13px] leading-[19px] text-muted-foreground">
+                    Only part of this long passage is shown.
+                  </p>
+                )}
+                {isPartlyKept(source, { requirements }) && (
+                  <p className="text-[13px] leading-[19px] text-muted-foreground">
+                    Something else in this passage was kept as a requirement.
+                  </p>
+                )}
+                {mark !== null && (
+                  <Button asChild variant="link" className="h-11 px-0">
+                    <a href={`#${markId(mark)}`}>Show passage {index + 1} in the description</a>
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ol>
       )}
     </section>
   );

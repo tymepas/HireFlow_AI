@@ -1,13 +1,19 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
 
-/** The approved wording of the requirements in scope. */
+/**
+ * A recruiter has approved a job's requirements only when the job is READY. Those of any
+ * other job are still the AI's wording, so they must not reach a question or an answer.
+ */
+const approved = { status: "READY" } as const;
+
+/** The approved wording of the requirements in scope. Empty for a job that is not READY. */
 export const findRequirementTexts = (
   prisma: PrismaClient,
   workspaceId: string,
   jobId: string | null,
 ) =>
   prisma.jobRequirement.findMany({
-    where: { workspaceId, ...(jobId ? { jobId } : {}) },
+    where: { workspaceId, job: { workspaceId, ...approved }, ...(jobId ? { jobId } : {}) },
     orderBy: [{ createdAt: "asc" }, { position: "asc" }],
     select: { label: true, description: true },
   });
@@ -17,6 +23,9 @@ export const findRequirementTexts = (
  * job. Read-only. Waiting suggestions are counted but never loaded, so they cannot
  * end up in an answer. `total` and `unread` count the whole pool, however few
  * candidates are loaded.
+ *
+ * Candidates of a job that is not READY are still in the pool, because their resumes do not
+ * depend on its requirements. Its ledger entries and suggestions are left out.
  */
 export async function loadCandidatePool(
   prisma: PrismaClient,
@@ -25,10 +34,11 @@ export async function loadCandidatePool(
   { take, onlyUnread }: { take: number; onlyUnread: boolean },
 ) {
   const ledgerScope = { workspaceId, ...(jobId ? { jobId } : {}) };
+  const approvedLedgers = { ...ledgerScope, job: { workspaceId, ...approved } };
   const waiting = {
     workspaceId,
     reviewStatus: "proposed" as const,
-    ...(jobId ? { evidenceItem: { ledger: { jobId } } } : {}),
+    evidenceItem: { ledger: approvedLedgers },
   };
   const everyone = { workspaceId, ...(jobId ? { ledgers: { some: ledgerScope } } : {}) };
   const notRead = { ...everyone, status: { not: "READY" as const } };
@@ -47,7 +57,7 @@ export async function loadCandidatePool(
           select: { id: true, mimeType: true, extractedText: true },
         },
         ledgers: {
-          where: ledgerScope,
+          where: approvedLedgers,
           orderBy: { createdAt: "asc" },
           select: {
             job: { select: { id: true, title: true } },

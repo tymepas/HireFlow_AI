@@ -103,6 +103,13 @@ export async function queryCandidates(
         )
       : notUnderstood(unsupported);
 
+  // Otherwise "no entry is unresolved" would sound as if the evidence had been checked.
+  if (job && job.status !== "READY" && plan && plan.kind !== "UNREAD_RESUMES") {
+    answer.limitations.push(
+      "This job's requirements have not been approved, so they and their evidence were not used.",
+    );
+  }
+
   // The question itself is not recorded, because it may contain personal data.
   await recordAudit(prisma, context, {
     action: "CANDIDATES_QUERIED",

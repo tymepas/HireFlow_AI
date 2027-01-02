@@ -1,12 +1,18 @@
-import type { JobDetail } from "@hireflow/shared";
+import {
+  ANALYSIS_ABANDONED_AFTER_MS,
+  ANALYSIS_DEADLINE_MS,
+  type AnalyzeJobBody,
+  type Job,
+  type JobAnalysisResponse,
+  type JobDetail,
+} from "@hireflow/shared";
 import { ApiRequestError } from "@/lib/api-client";
 
 /**
- * The API allows the AI service three attempts of three minutes each, with short pauses
- * between them. See anthropic.provider.ts. Giving up sooner would leave an analysis
- * running that nobody is waiting for.
+ * The API stops waiting for the AI service at its deadline, and then needs a moment to save
+ * the result. Giving up sooner would leave an analysis running that nobody is waiting for.
  */
-export const ANALYSIS_TIMEOUT_MS = 10 * 60_000;
+export const ANALYSIS_TIMEOUT_MS = ANALYSIS_DEADLINE_MS + 60_000;
 /** Reading a job does not wait for the AI service. */
 export const RELOAD_TIMEOUT_MS = 30_000;
 
@@ -81,17 +87,49 @@ export const awaitsApproval = ({ job, requirements }: JobDetail) =>
   job.status === "DRAFT" && requirements.length > 0;
 
 /**
- * Drafts that already have requirements are left alone: another analysis would replace
- * them. So are READY jobs, whose requirements are approved. The API has the last word,
- * and answers CONFLICT when it does not allow one.
+ * The status to show. An analysis that never ended, for example because the server
+ * stopped, counts as failed once the API allows another one.
  */
-export function canAnalyze(detail: JobDetail): boolean {
-  const { status } = detail.job;
-  return status === "FAILED" || (status === "DRAFT" && !awaitsApproval(detail));
+export const statusOf = ({ status, updatedAt }: Job): Job["status"] =>
+  status === "ANALYZING" && Date.now() - Date.parse(updatedAt) > ANALYSIS_ABANDONED_AFTER_MS
+    ? "FAILED"
+    : status;
+
+/**
+ * True until a recruiter approves the requirements. The API has the last word: it answers
+ * CONFLICT when evidence or interview questions already depend on them.
+ */
+export function canAnalyze({ job }: JobDetail): boolean {
+  const status = statusOf(job);
+  return status === "FAILED" || status === "DRAFT";
 }
 
+/**
+ * What to send. The IDs say which requirements this page shows. The API replaces only
+ * those, so a tab from before another analysis cannot replace a newer list by accident.
+ */
+export const analysisRequest = ({ requirements }: JobDetail): { body?: AnalyzeJobBody } =>
+  requirements.length > 0
+    ? { body: { replaceUnapproved: true, requirementIds: requirements.map(({ id }) => id) } }
+    : {};
+
+export const WHY_DISCARDED =
+  "because the description does not clearly ask for them or their wording cannot be used";
+
 /** What to say about the answer to an analysis. */
-export function describeResult(detail: JobDetail): Notice {
+export function describeResult(detail: JobAnalysisResponse): Notice {
+  const { discarded } = detail;
+  const kept = detail.requirements.length;
+  if (detail.job.status === "DRAFT" && discarded > 0) {
+    const were = discarded === 1 ? "was" : "were";
+    return {
+      tone: "info",
+      text:
+        kept === 0
+          ? `Analysis finished, but no requirements were kept. ${discarded} ${were} discarded, ${WHY_DISCARDED}. Check the description yourself.`
+          : `Analysis finished. ${kept} ${kept === 1 ? "requirement" : "requirements"} kept, waiting for a recruiter's approval. ${discarded} ${discarded === 1 ? "other" : "others"} ${were} discarded, ${WHY_DISCARDED}. This list may be incomplete, so compare it with the description.`,
+    };
+  }
   // Only the answer itself shows this. Read again, the job looks like one never analyzed.
   if (detail.job.status === "DRAFT" && detail.requirements.length === 0) {
     return {
@@ -104,7 +142,7 @@ export function describeResult(detail: JobDetail): Notice {
 
 /** What to say about a job that the server has just described. */
 export function describeJob({ job, requirements }: JobDetail): Notice {
-  switch (job.status) {
+  switch (statusOf(job)) {
     case "DRAFT": {
       const count = requirements.length;
       if (count === 0) return { tone: "info", text: "Job reloaded. It has no requirements yet." };
@@ -147,10 +185,12 @@ export function afterFailure(
     case "failed":
       return { notice: { tone: "error", text: failure.message }, mustCheck: false };
     case "conflict":
+      // Analyzed in the meantime, for example in another tab.
+      if (after && awaitsApproval(after) && hasNewRequirements(before, after)) return { notice: describeJob(after), mustCheck: false };
       return {
         notice: {
           tone: "error",
-          text: "This job cannot be analyzed right now. An analysis may already be running, or evidence may already be mapped to its requirements.",
+          text: "This job cannot be analyzed right now. An analysis may already be running, or evidence or interview questions may already depend on its requirements.",
         },
         // Asking again at once would only get the same answer.
         mustCheck: !after || canAnalyze(after),
@@ -176,20 +216,27 @@ export function afterFailure(
   }
 }
 
+/** Every analysis saves its requirements under new IDs. */
+export const hasNewRequirements = (before: JobDetail, after: JobDetail) => {
+  const known = new Set(before.requirements.map(({ id }) => id));
+  return after.requirements.length !== known.size || after.requirements.some(({ id }) => !known.has(id));
+};
+
 /**
- * True when the server worked on the job after `before` was read. An analyzed job is still
- * a DRAFT, and saving requirements need not change the job's own `updatedAt`.
+ * True when an analysis ended or is running since `before` was read. An analyzed job is
+ * still a DRAFT. One that kept its requirements was not analyzed successfully, although a
+ * failed attempt to replace them changes its `updatedAt`.
  */
 const hasMoved = (before: JobDetail, after: JobDetail) =>
   after.job.status !== before.job.status ||
-  after.job.updatedAt !== before.job.updatedAt ||
-  after.requirements.length !== before.requirements.length;
+  hasNewRequirements(before, after) ||
+  (after.requirements.length === 0 && after.job.updatedAt !== before.job.updatedAt);
 
 export interface Analysis {
   /** The job when the analysis was requested. */
   before: JobDetail;
   /** Never rejects. */
-  answer: Promise<{ detail: JobDetail } | { failure: AnalysisFailure }>;
+  answer: Promise<{ detail: JobAnalysisResponse } | { failure: AnalysisFailure }>;
 }
 
 /** Outlives the screen, so leaving a job and coming back does not offer a second analysis. */
@@ -201,7 +248,7 @@ export const runningAnalysis = (key: string) => running.get(key) ?? null;
 export function startAnalysis(
   key: string,
   before: JobDetail,
-  send: () => Promise<JobDetail>,
+  send: () => Promise<JobAnalysisResponse>,
 ): Analysis {
   const existing = running.get(key);
   if (existing) return existing;

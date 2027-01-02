@@ -20,6 +20,8 @@ export interface StructuredRequest<T> {
   input: unknown;
   schema: z.ZodType<T>;
   maxTokens?: number;
+  /** Ends the request, including any wait before another attempt, when it is aborted. */
+  signal?: AbortSignal | undefined;
 }
 
 export interface StructuredResult<T> {

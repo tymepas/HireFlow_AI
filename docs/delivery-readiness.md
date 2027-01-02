@@ -8,7 +8,7 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | --- | --- | --- |
 | Sign in | Ready | Garvit |
 | Create a job | Built and tested locally, not yet tried on a Supabase project | Abhijit |
-| Analyze its description | **Not built.** `npm run demo:job` adds the synthetic job with its requirements instead | Abhijit |
+| Analyze its description | Built in mock mode and tested locally, not yet tried on a Supabase project. Approving the result is **not built**, so the demo still needs `npm run demo:job` for a `READY` job | Abhijit |
 | Upload and read resumes | Ready | Garvit |
 | Map evidence, then approve or reject it | Ready | Garvit |
 | Ask about the candidate pool | Ready | Garvit |
@@ -21,7 +21,7 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 
 ### If time runs out
 
-The steps marked ready already tell a complete story, from resumes and sourced evidence to interviews and a report. If job analysis is not finished, use the synthetic job, and say in the submission that it is planned rather than built.
+The steps marked ready already tell a complete story, from resumes and sourced evidence to interviews and a report. If requirement approval is not finished, use the synthetic job for the steps after the analysis, and say in the submission that approval is planned rather than built.
 
 ## Checklist
 

@@ -28,17 +28,22 @@ type Answer = (route: Route) => Promise<void>;
  */
 async function mockJobs(page: Page, ...answers: Answer[]) {
   const sent: unknown[] = [];
+  const keys: string[] = [];
   const listed = { items: [] as unknown[] };
   await page.route(JOBS, async (route) => {
     if (route.request().method() === "GET") {
       return route.fulfill({ json: { ...listed, nextCursor: null } });
     }
-    sent.push(route.request().postDataJSON());
+    // Every request has a key. The other fields are what the user entered.
+    const { idempotencyKey, ...details } = route.request().postDataJSON();
+    expect(idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+    keys.push(idempotencyKey);
+    sent.push(details);
     const answer = answers[sent.length - 1];
     expect(answer, `unplanned POST number ${sent.length}`).toBeDefined();
     return answer?.(route);
   });
-  return { sent, listed };
+  return { sent, keys, listed };
 }
 
 const created: Answer = (route) =>
@@ -92,6 +97,8 @@ async function expectKept(form: Form) {
   }
 }
 const UNCONFIRMED = "We could not confirm whether this job was created.";
+const jobCreated = (page: Page, title = DETAILS.title) =>
+  page.getByText(`Job created: “${title}”, which you sent earlier.`);
 const RESTORED = "The details you entered before are back.";
 const DISMISS = "I've checked Jobs — dismiss this warning";
 const dismissButton = (within: Page | Locator) =>
@@ -310,30 +317,163 @@ test("cannot be cancelled while the request runs", async ({ page }) => {
   expect(form.sent).toHaveLength(1);
 });
 
-test("a file that is read too late does not change what was sent", async ({ page }) => {
-  const { answer, release } = hold(refuse(403, "FORBIDDEN"));
-  const form = await openForm(page, answer);
-  await fill(form);
-  await page.evaluate(() => {
-    const read = Blob.prototype.arrayBuffer;
-    const held = new Promise<void>((resolve) => {
-      window.addEventListener("test:read", () => resolve(), { once: true });
+test.describe("while a file is being read", () => {
+  /** Files are read only when `finish` names them, so each test decides the order. */
+  async function holdReads(page: Page) {
+    await page.evaluate(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function (this: File) {
+        await new Promise<void>((resolve) => {
+          window.addEventListener(`test:read:${this.name}`, () => resolve(), { once: true });
+        });
+        const bytes = await read.call(this);
+        // After the form has handled the text, and React has shown it.
+        setTimeout(() => document.body.setAttribute("data-read", this.name), 100);
+        return bytes;
+      };
     });
-    Blob.prototype.arrayBuffer = async function () {
-      await held;
-      return read.call(this);
+    return async (name: string) => {
+      await page.evaluate((file) => window.dispatchEvent(new Event(`test:read:${file}`)), name);
+      await expect(page.locator("body")).toHaveAttribute("data-read", name);
     };
+  }
+  const reading = (page: Page, name: string) => page.getByText(`Reading ${name}…`);
+
+  for (const [name, order] of [
+    ["the older one ends last", ["new.txt", "old.txt"]],
+    ["the older one ends first", ["old.txt", "new.txt"]],
+  ] as const) {
+    test(`a newer file wins when ${name}`, async ({ page }) => {
+      const form = await openForm(page);
+      const finish = await holdReads(page);
+      await form.file.setInputFiles(txt("Old text.", "old.txt"));
+      await expect(reading(page, "old.txt")).toBeVisible();
+      await form.file.setInputFiles(txt("New text.", "new.txt"));
+      await expect(reading(page, "new.txt")).toBeVisible();
+      for (const file of order) {
+        await finish(file);
+        await expect(form.description).not.toHaveValue("Old text.");
+      }
+      await expect(form.description).toHaveValue("New text.");
+      await expect(page.getByText("Added the text from new.txt.")).toBeVisible();
+      await expect(page.getByText(/old\.txt/)).toBeHidden();
+    });
+  }
+
+  test("the error of an older file is not shown", async ({ page }) => {
+    const form = await openForm(page);
+    const finish = await holdReads(page);
+    await form.file.setInputFiles(txt("PK\0\0", "old.txt"));
+    await form.file.setInputFiles(txt("New text.", "new.txt"));
+    await finish("new.txt");
+    await finish("old.txt");
+    await expect(form.description).toHaveValue("New text.");
+    await expect(alerts(page)).toHaveCount(0);
   });
-  await form.file.setInputFiles(txt("Another role."));
+
+  test("an edit of the description wins over the file", async ({ page }) => {
+    const form = await openForm(page, created);
+    await fill(form);
+    const finish = await holdReads(page);
+    await form.file.setInputFiles(txt("File text.", "late.txt"));
+    await expect(reading(page, "late.txt")).toBeVisible();
+    // Another field has nothing to do with the file.
+    await form.location.fill("Mumbai");
+    await expect(reading(page, "late.txt")).toBeVisible();
+    await form.description.fill("Typed text.");
+    await expect(reading(page, "late.txt")).toBeHidden();
+    await finish("late.txt");
+    await expect(form.description).toHaveValue("Typed text.");
+    await expect(page.getByText(/late\.txt/)).toBeHidden();
+    await form.submit.click();
+    await expect(page).toHaveURL("/jobs");
+    expect(form.sent).toEqual([{ ...DETAILS, location: "Mumbai", description: "Typed text." }]);
+  });
+
+  test("the job cannot be created until the text is there", async ({ page }) => {
+    const form = await openForm(page, created);
+    await fill(form);
+    const finish = await holdReads(page);
+    // In one task: the form is sent before React can show that a file is being read.
+    await form.file.evaluate((input: HTMLInputElement) => {
+      const files = new DataTransfer();
+      files.items.add(new File(["File text."], "late.txt", { type: "text/plain" }));
+      input.files = files.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.form?.requestSubmit();
+    });
+    await expect(form.submit).toHaveAttribute("aria-disabled", "true");
+    await expect(form.submit).toHaveAccessibleDescription(/Reading late\.txt….*create the job after that/);
+    await form.submit.click({ force: true });
+    await form.title.press("Enter");
+    await page.waitForTimeout(300);
+    expect(form.sent).toEqual([]);
+
+    await finish("late.txt");
+    await expect(form.description).toHaveValue("File text.");
+    await expect(form.submit).not.toHaveAttribute("aria-disabled");
+    // Nothing was sent by itself.
+    expect(form.sent).toEqual([]);
+    await form.submit.click();
+    await expect(page).toHaveURL("/jobs");
+    expect(form.sent).toEqual([{ ...DETAILS, description: "File text." }]);
+  });
+});
+
+test("uses one key for the same details, and a new one once the job is created", async ({ page }) => {
+  const lost: Answer = (route) => route.abort();
+  const form = await openForm(page, lost, refuse(403, "FORBIDDEN"), lost, created, created);
+  await fill(form);
+  await form.submit.click();
+  await expect(page.getByText(UNCONFIRMED)).toBeVisible();
+  await expect(alerts(page)).toContainText("Sending the same details again is safe");
+  await form.submit.click();
+  await expect(page.getByText(/do not have access/)).toBeVisible();
+  // Other details are another job. Then back to the first ones.
+  await form.title.fill("Another job");
+  await form.submit.click();
+  await expect(alerts(page)).toHaveCount(2);
+  await form.title.fill(DETAILS.title);
+  await form.submit.click();
+  await expect(page).toHaveURL("/jobs");
+  await page.getByRole("link", { name: "Create Job" }).first().click();
+  await expect(page).toHaveURL("/jobs/new");
+  // Only the other job is still unconfirmed.
+  await expect(alerts(page)).toHaveCount(1);
+  await expect(alerts(page)).toContainText("“Another job”");
+  await fill(form);
+  await form.submit.click();
+  await expect(page).toHaveURL("/jobs");
+  const [first, refused, other, again, deliberate] = form.keys;
+  expect([refused, again]).toEqual([first, first]);
+  expect(new Set([first, other, deliberate]).size).toBe(3);
+});
+
+test("opens the list when the first request succeeds while its repeat is lost", async ({ page }) => {
+  const first = hold(created);
+  const repeat = hold((route) => route.abort());
+  const form = await openForm(page, first.answer, repeat.answer);
+  await startCreating(page, form);
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  await expect(page).toHaveURL("/dashboard");
+  await page.goBack();
+  await expectKept(form);
   await form.submit.click();
   await expect(page.getByRole("button", { name: "Creating…" })).toBeVisible();
-  await page.evaluate(() => window.dispatchEvent(new Event("test:read")));
-  await page.waitForTimeout(300);
-  await expect(page.getByText(/Added the text/)).toBeHidden();
-  release();
-  await expect(alerts(page)).toHaveText(/do not have access/);
-  await expect(page.getByText(/Added the text/)).toBeHidden();
-  await expectKept(form);
+  await answerLate(page, first.release);
+  repeat.release();
+  await expect(page).toHaveURL("/jobs");
+  expect(new Set(form.keys).size).toBe(1);
+});
+
+test("explains a key that was used for other details, and lets the next try work", async ({ page }) => {
+  const form = await openForm(page, refuse(409, "CONFLICT"), created);
+  await fill(form);
+  await form.submit.click();
+  await expect(alerts(page)).toHaveText(/already created a job, and its details are different/);
+  await form.submit.click();
+  await expect(page).toHaveURL("/jobs");
+  expect(new Set(form.keys).size).toBe(2);
 });
 
 test("stops waiting for a server that does not answer", async ({ page }) => {
@@ -504,7 +644,7 @@ test.describe("leaving while the request runs", () => {
     await expect(page.getByText(UNCONFIRMED)).toBeHidden();
   });
 
-  test("warns after Back, and a late success changes nothing on the page", async ({ page }) => {
+  test("warns after Back, until a late success empties the form and is confirmed", async ({ page }) => {
     const { answer, release } = hold(created);
     const form = await openForm(page, answer);
     await leave(page, form);
@@ -514,9 +654,84 @@ test.describe("leaving while the request runs", () => {
     await expectKept(form);
     await answerLate(page, release);
     await expect(page).toHaveURL("/jobs/new");
-    await expect(page.getByText(UNCONFIRMED)).toBeVisible();
+    await expect(jobCreated(page)).toBeVisible();
+    await expect(page.getByText(UNCONFIRMED)).toBeHidden();
+    await expect(page.getByText(RESTORED)).toBeHidden();
+    for (const name of ["title", "department", "location", "description"] as const) {
+      await expect(form[name]).toHaveValue("");
+      await expect(form[name]).not.toHaveAttribute("aria-invalid");
+    }
+    // What is left cannot be sent, and opening the form never sends anything by itself.
+    await form.submit.click();
+    await expect(form.title).toHaveAccessibleDescription("Enter a job title.");
+    expect(form.sent).toHaveLength(1);
+  });
+
+  test("a click right after the late success sends nothing", async ({ page }) => {
+    const { answer, release } = hold(created);
+    const form = await openForm(page, answer);
+    await leave(page, form);
+    await page.goBack();
     await expectKept(form);
-    // Opening the form again never sends anything by itself.
+    // Clicks in the first task after the form has been told, before the browser can paint.
+    await page.evaluate(() => {
+      const button = document.querySelector<HTMLButtonElement>("main button[type=submit]");
+      const json = Response.prototype.json;
+      Response.prototype.json = async function () {
+        const body = await json.call(this);
+        for (const delay of [0, 0, 1, 5]) setTimeout(() => button?.click(), delay);
+        return body;
+      };
+    });
+    await answerLate(page, release);
+    await expect(jobCreated(page)).toBeVisible();
+    expect(form.sent).toHaveLength(1);
+  });
+
+  test("a late success keeps details that were changed, and they are a new job", async ({ page }) => {
+    const { answer, release } = hold(created);
+    const form = await openForm(page, answer, created);
+    await leave(page, form);
+    await page.goBack();
+    await expectKept(form);
+    await form.title.fill("Another job");
+    await answerLate(page, release);
+    await expect(jobCreated(page)).toBeVisible();
+    await expect(page.getByText(UNCONFIRMED)).toBeHidden();
+    await expect(form.title).toHaveValue("Another job");
+    await expect(form.description).toHaveValue(DETAILS.description);
+    await form.submit.click();
+    await expect(page).toHaveURL("/jobs");
+    expect(form.sent).toEqual([DETAILS, { ...DETAILS, title: "Another job" }]);
+    expect(new Set(form.keys).size).toBe(2);
+  });
+
+  test("a late success after a dismissed warning also empties the form", async ({ page }) => {
+    const { answer, release } = hold(created);
+    const form = await openForm(page, answer);
+    await leave(page, form);
+    await page.goBack();
+    await dismissButton(page).click();
+    await expectKept(form);
+    await answerLate(page, release);
+    await expect(jobCreated(page)).toBeVisible();
+    await expect(form.title).toHaveValue("");
+    expect(form.sent).toHaveLength(1);
+  });
+
+  test("tells another user nothing about a late success", async ({ page }) => {
+    const { answer, release } = hold(created);
+    const form = await openForm(page, answer);
+    await startCreating(page, form);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/sign-in/);
+    await signIn(page, outsider);
+    await expect(form.title).toHaveValue("");
+    // The very same details, typed by someone else.
+    await fill(form);
+    await answerLate(page, release);
+    await expectKept(form);
+    await expect(page.getByText(/Job created/)).toHaveCount(0);
     expect(form.sent).toHaveLength(1);
   });
 
@@ -594,6 +809,7 @@ test.describe("when the session ends", () => {
     ["succeeds", created],
     ["is lost", (route) => route.abort()],
   ] as [string, Answer][]) {
+    const succeeds = late === created;
     test(`warns when a request was running, which then ${name}`, async ({ page, context }) => {
       const { answer, release } = hold(late);
       const form = await openForm(page, answer);
@@ -604,8 +820,14 @@ test.describe("when the session ends", () => {
       await expectKept(form);
       await answerLate(page, release);
       await expect(page).toHaveURL("/jobs/new");
-      await expect(page.getByText(UNCONFIRMED)).toBeVisible();
-      await expectKept(form);
+      if (succeeds) {
+        await expect(jobCreated(page)).toBeVisible();
+        await expect(page.getByText(UNCONFIRMED)).toBeHidden();
+        await expect(form.title).toHaveValue("");
+      } else {
+        await expect(page.getByText(UNCONFIRMED)).toBeVisible();
+        await expectKept(form);
+      }
       expect(form.sent).toHaveLength(1);
     });
   }
