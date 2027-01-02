@@ -1,7 +1,6 @@
 import type { ResumeRejection, SourceDocument } from "@hireflow/shared";
-import { unzipSync, zipSync, type Unzipped } from "fflate";
-import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
+import { readDocxText } from "./docx.js";
 
 export type DocumentMimeType = SourceDocument["mimeType"];
 export const DOCX_MIME_TYPE =
@@ -10,8 +9,6 @@ export const DOCX_MIME_TYPE =
 const MAX_PAGES = 30;
 /** Far more than any resume needs, and it bounds the cost of each AI request. */
 const MAX_TEXT_CHARACTERS = 60_000;
-/** Limit for a DOCX once decompressed, so a tiny file cannot expand without end. */
-const MAX_DOCX_BYTES = 20 * 1024 * 1024;
 /** Separates PDF pages in the stored text. See locate.ts. */
 export const PAGE_BREAK = "\f";
 
@@ -83,31 +80,9 @@ async function readPdf(bytes: Uint8Array): Promise<string> {
 }
 
 async function readDocx(bytes: Uint8Array): Promise<string> {
-  let parts: Unzipped;
-  let total = 0;
-  try {
-    parts = unzipSync(bytes, {
-      // Text only. Images, fonts and embedded files are never decompressed.
-      filter: ({ name, originalSize }) => {
-        if (!/\.(xml|rels)$/.test(name)) return false;
-        total += originalSize;
-        if (total > MAX_DOCX_BYTES) throw new DocumentRejectedError("TOO_LONG");
-        return true;
-      },
-    });
-  } catch (error) {
-    if (error instanceof DocumentRejectedError) throw error;
-    throw new DocumentRejectedError("CORRUPTED", { cause: error });
-  }
-  if (!parts["word/document.xml"]) throw new DocumentRejectedError("UNSUPPORTED_TYPE");
-
-  try {
-    const buffer = Buffer.from(zipSync(parts, { level: 0 }));
-    const { value } = await mammoth.extractRawText({ buffer });
-    return value;
-  } catch (error) {
-    throw new DocumentRejectedError("CORRUPTED", { cause: error });
-  }
+  const result = await readDocxText(bytes);
+  if (result.kind === "TEXT") return result.text;
+  throw new DocumentRejectedError(result.reason, { cause: new Error(result.detail) });
 }
 
 function readPlainText(bytes: Uint8Array): string {

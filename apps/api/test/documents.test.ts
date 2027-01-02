@@ -1,5 +1,7 @@
 import { resumeText } from "@hireflow/shared/fixtures";
+import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
+import { DOCX_LIMITS, readDocxText } from "../src/documents/docx.js";
 import {
   DOCX_MIME_TYPE,
   DocumentRejectedError,
@@ -70,13 +72,139 @@ describe("rejected files", () => {
   it.each(cases)("%s", async (_name, fileName, content, reason) => {
     expect(await reasonFor(fileName, content)).toBe(reason);
   });
+});
 
-  it("a small Word document that would expand to a huge one", async () => {
-    const bomb = buildDocx(["Hi"], { "word/styles.xml": new Uint8Array(25 * 1024 * 1024) });
+describe("hostile Word documents", () => {
+  const MB = 1024 * 1024;
+  /** A Word document whose main part has exactly this body. */
+  const withBody = (body: string, prolog = "") =>
+    buildDocx([], {
+      "word/document.xml": bytes(
+        `${prolog}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+      ),
+    });
+  const paragraph = "<w:p><w:r><w:t>Hi</w:t></w:r></w:p>";
+
+  it("stops a small file that would expand to a huge one", async () => {
+    const bomb = buildDocx([], { "word/document.xml": new Uint8Array(25 * MB) });
     expect(bomb.byteLength).toBeLessThan(100_000);
     expect(await reasonFor("cv.docx", bomb)).toBe("TOO_LONG");
   });
+
+  it("does not believe the size written in the archive", async () => {
+    const bomb = Buffer.from(buildDocx([], { "word/document.xml": new Uint8Array(25 * MB) }));
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(25 * MB);
+    for (let at = bomb.indexOf(size); at !== -1; at = bomb.indexOf(size)) bomb.writeUInt32LE(100, at);
+    expect(await reasonFor("cv.docx", bomb)).toBe("TOO_LONG");
+  });
+
+  it("never opens the parts that it does not need", async () => {
+    const unused = new Uint8Array(25 * MB);
+    const file = buildDocx(["Asha Example"], { "word/styles.xml": unused, "word/media/a.xml": unused });
+    expect((await extractDocument("cv.docx", file)).text).toBe("Asha Example");
+  });
+
+  // 7 KB on disk. It took about 1 GB of memory before there was a limit.
+  it("refuses a tiny file with hundreds of thousands of elements", async () => {
+    const file = withBody("<w:p/>".repeat(600_000));
+    expect(file.byteLength).toBeLessThan(10_000);
+    expect(await reasonFor("cv.docx", file)).toBe("TOO_LONG");
+  });
+
+  it("refuses too many attributes", async () => {
+    const attributes = Array.from({ length: 120_000 }, (_, i) => `a${i}="1"`).join(" ");
+    expect(await reasonFor("cv.docx", withBody(`<w:p ${attributes}/>`))).toBe("TOO_LONG");
+  });
+
+  it.each([
+    ["elements nested too deeply", withBody("<w:p>".repeat(40_000) + "</w:p>".repeat(40_000))],
+    ["a DOCTYPE", withBody(paragraph, '<!DOCTYPE x [<!ENTITY a "aaaa">]>')],
+    ["elements that are never closed", withBody("<w:p>".repeat(500))],
+    ["a directory that points outside the file", damagedOffsets()],
+  ])("refuses %s", async (_name, file) => {
+    expect(await reasonFor("cv.docx", file)).toBe("CORRUPTED");
+  });
+
+  it("survives when the separate process runs out of memory", async () => {
+    const file = withBody("<w:p/>".repeat(600_000));
+    const before = process.memoryUsage().rss;
+    expect(
+      await readDocxText(file, { ...DOCX_LIMITS, maxMarkup: Infinity, maxHeapMegabytes: 64 }),
+    ).toMatchObject({ kind: "REFUSED", reason: "TOO_LONG" });
+    expect(process.memoryUsage().rss - before).toBeLessThan(100 * MB);
+    expect((await extractDocument("cv.docx", buildDocx(["Still working"]))).text).toBe("Still working");
+  }, 20_000);
+
+  it("stops the separate process when it takes too long", async () => {
+    const file = withBody("<w:p/>".repeat(99_000));
+    expect(await readDocxText(file, { ...DOCX_LIMITS, timeoutMs: 20 })).toEqual({
+      kind: "REFUSED",
+      reason: "TOO_LONG",
+      detail: "Extraction timed out",
+    });
+  });
+
+  it("does not give the separate process the settings of the API", async () => {
+    process.env["NODE_OPTIONS"] = "--this-option-does-not-exist";
+    try {
+      expect((await extractDocument("cv.docx", buildDocx(["Hi"]))).text).toBe("Hi");
+    } finally {
+      delete process.env["NODE_OPTIONS"];
+    }
+  });
 });
+
+describe("ordinary Word documents", () => {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+
+  it("reads tables, links, tabs and formatting", async () => {
+    const run = (text: string) =>
+      `<w:r w:rsidR="00A1"><w:rPr><w:rFonts w:ascii="Calibri"/><w:b/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+    const file = buildDocx([], {
+      "word/_rels/document.xml.rels": bytes(
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>',
+      ),
+      "word/document.xml": bytes(
+        `<w:document ${W} ${R}><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run("Asha ")}${run("Example")}</w:p><w:p><w:hyperlink r:id="rId9">${run("example.com")}</w:hyperlink></w:p><w:tbl><w:tr><w:tc><w:p>${run("TypeScript")}</w:p></w:tc><w:tc><w:p>${run("5 years")}</w:p></w:tc></w:tr></w:tbl><w:p>${run("A")}<w:r><w:tab/></w:r>${run("B")}</w:p></w:body></w:document>`,
+      ),
+    });
+    expect((await extractDocument("cv.docx", file)).text).toBe(
+      "Asha Example\nexample.com\nTypeScript\n5 years\nA B",
+    );
+  });
+
+  it("reads an archive without compression", async () => {
+    const parts = { "word/document.xml": bytes(`<w:document ${W}><w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p></w:body></w:document>`) };
+    expect((await extractDocument("cv.docx", zipSync(parts, { level: 0 }))).text).toBe("Hi");
+  });
+
+  it("reads a resume of 5,000 words in which Word split every word", async () => {
+    const word =
+      '<w:r w:rsidR="00A1"><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">payments </w:t></w:r>';
+    const body = `<w:p>${word.repeat(20)}</w:p>`.repeat(250);
+    const file = buildDocx([], { "word/document.xml": bytes(`<w:document ${W}><w:body>${body}</w:body></w:document>`) });
+    expect((await extractDocument("cv.docx", file)).text.split(/\s+/)).toHaveLength(5_000);
+  });
+
+  it("reads several at the same time", async () => {
+    const texts = await Promise.all(
+      ["one", "two", "three"].map(async (text) => (await extractDocument("cv.docx", buildDocx([text]))).text),
+    );
+    expect(texts).toEqual(["one", "two", "three"]);
+  });
+});
+
+/** A valid archive whose directory says that every part starts after the end. */
+function damagedOffsets(): Uint8Array {
+  const file = Buffer.from(buildDocx(["Hi"]));
+  const entry = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
+  for (let at = file.indexOf(entry); at !== -1; at = file.indexOf(entry, at + 4)) {
+    file.writeUInt32LE(0xfffffff0, at + 42);
+  }
+  return file;
+}
 
 function buildZipWithoutDocument(): Uint8Array {
   // Same container, different contents: rename the main part.
@@ -112,6 +240,21 @@ describe("finding passages", () => {
     expect(findPassage(text, 'led a "small" team - 4 PEOPLE')?.passage).toBe(
       "Led a “small” team \u2013 4 people",
     );
+  });
+
+  it("looks in the right document when documents alternate", () => {
+    for (let i = 0; i < 2; i += 1) {
+      expect(findPassage("Ran Kafka", "ran kafka")?.passage).toBe("Ran Kafka");
+      expect(findPassage("Ran Docker", "ran kafka")).toBeNull();
+    }
+  });
+
+  it("finds hundreds of quotes in the longest resume without a long pause", () => {
+    const long = Array.from({ length: 1_000 }, (_, i) => `Designed payment service number ${i} for the company.`);
+    const text = long.join("\n");
+    const startedAt = performance.now();
+    for (const line of long.slice(0, 300)) expect(findPassage(text, line)?.passage).toBe(line);
+    expect(performance.now() - startedAt).toBeLessThan(2_000);
   });
 
   it.each(["Java", "Led a large team", "", " ", "x"])("does not find %j", (passage) => {

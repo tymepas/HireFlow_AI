@@ -34,6 +34,13 @@ function normalize(text: string): { value: string; offsets: number[] } {
   return { value, offsets };
 }
 
+/** Many quotes are looked up in one document, and normalizing a long one is slow. */
+let latest = { text: "", normalized: normalize("") };
+function normalizeSource(text: string) {
+  if (latest.text !== text) latest = { text, normalized: normalize(text) };
+  return latest.normalized;
+}
+
 const isWordCharacter = (character: string | undefined) =>
   character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
@@ -58,7 +65,7 @@ export interface FoundPassage {
 
 /** Returns null unless the passage really appears in the text. */
 export function findPassage(text: string, passage: string): FoundPassage | null {
-  const source = normalize(text);
+  const source = normalizeSource(text);
   const wanted = normalize(passage).value.trim();
   if (wanted.length < 2) return null;
   const at = findWhole(source.value, wanted);
