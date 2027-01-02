@@ -1,4 +1,4 @@
-import { excerpt, prefix } from "./bounds.js";
+import { excerpt, MAX_QUOTE, prefix } from "./bounds.js";
 import { readLines, withoutBullet, type Line } from "./text.js";
 
 /**
@@ -13,12 +13,23 @@ const WEIGHT: Record<Standing, number> = { CLEAR: 0, LIMITED: 1, LEARNING: 2, DE
 
 /** Phrases that contain a cue but mean something else. */
 const NOT_A_CUE =
-  /\bnot (?:only|just|merely)\b|\bno(?:t)? (?:less|fewer) than\b|\bno\. ?\d+|\bno-code\b|\b(?:no|zero|without)(?: any| a)?[ -](?:\w+ )?(?:downtime|outages?|incidents?|interruptions?|data loss|errors?|regressions?|supervision)\b|\b(?:machine|deep|reinforcement|supervised|unsupervised|transfer|federated|e|online)[ -]learning\b|\blearning (?:platforms?|management|systems?|models?)\b|\bscikit-learn\b|\bvisual basic\b/gi;
+  /\bnot (?:only|just|merely)\b|\bnever (?:missed|failed|lost|breached|dropped|exceeded)\b|\bno(?:t)? (?:less|fewer) than\b|\bno\. ?\d+|\bno-code\b|\b(?:no|zero|without)(?: any| a)?[ -](?:\w+ )?(?:downtime|outages?|incidents?|interruptions?|data loss|errors?|regressions?|supervision)\b|\b(?:machine|deep|reinforcement|supervised|unsupervised|transfer|federated|e|online)[ -]learning\b|\blearning (?:platforms?|management|systems?|models?)\b|\bscikit-learn\b|\bvisual basic\b/gi;
 
 const CUES: [Exclude<Standing, "CLEAR">, string][] = [
   [
     "DENIED",
-    String.raw`(?:(?:is|are|was|were|do|does|did|have|has|had|could|would|ca|wo)n['\u2019]t|(?:is|are|was|were) not|no longer|no|not|none|nil|zero(?= (?:\S+ ){0,3}(?:experience|exposure|knowledge))|unfamiliar|yet to|never|neither|nor|without|cannot|lack(?:s|ed|ing)?|except(?: for)?|excluding|other than|instead of|rather than)`,
+    [
+      String.raw`(?:is|are|was|were|do|does|did|have|has|had|could|would|ca|wo)n['\u2019]t`,
+      String.raw`(?:is|are|was|were) not`,
+      // Nothing, in numbers. Not the zero in "10 years", "5.0 years" or "0.5 years".
+      String.raw`(?:(?<![\d.,])0(?:\.0+)?\+?|zero) ?(?:years?|yrs?|months?)`,
+      String.raw`(?:(?<![\d.,])0|zero)(?= (?:\S+ ){0,3}(?:experience|exposure|knowledge))`,
+      // As the whole answer: "Kubernetes: 0", "Kubernetes (NA)", "Kubernetes: 0/5".
+      String.raw`(?<=[:(]\s?)(?:0(?:\/\d+)?|na)(?=\s*(?:$|[,;)|]))`,
+      String.raw`n\/a|n\.a|not applicable`,
+      "no longer|no|not|none|nil|unfamiliar|yet to|never|neither|nor|without|cannot",
+      "lack(?:s|ed|ing)?|except(?: for)?|excluding|other than|instead of|rather than",
+    ].join("|"),
   ],
   [
     "LEARNING",
@@ -29,7 +40,7 @@ const CUES: [Exclude<Standing, "CLEAR">, string][] = [
     String.raw`(?:help(?:ed|ing)|assist(?:ed|ing)|familiar(?:ity)?|exposure|exposed to|(?:is|are|was|were) limited|(?:(?:is|are|was|were) )?(?:limited (?:to|experience|exposure|knowledge|use|understanding)|minimal (?:experience|exposure|knowledge|use)|basics?|beginner|elementary|introductory)|novice|hardly|barely|some|little|shadowed|dabbled|aware(?:ness)? of|rusty)`,
   ],
 ];
-const CUE = new RegExp(CUES.map(([name, pattern]) => `(?<${name}>\\b${pattern}\\b)`).join("|"), "gi");
+const CUE = new RegExp(CUES.map(([name, pattern]) => `(?<${name}>\\b(?:${pattern})\\b)`).join("|"), "gi");
 
 /** Words that do not say what a cue is about, as in "never used it in production". */
 const FILLER = new Set(
@@ -182,6 +193,60 @@ export interface Statement {
   quoteAt: (at: number) => string;
 }
 
+/** Words in the title of a list that do not say what the list is about. */
+const LIST_WORDS =
+  /\b(?:areas?|below|d|following|frameworks?|items?|languages?|ll|m|platforms?|re|s|software|stack|systems|t|technolog(?:y|ies)|things?|tools?|topics?|ve|where|which)\b/gi;
+
+/**
+ * What the title of a list says about the items below it, as in "No experience with:"
+ * or "Skills I do not have:". Only a title without a subject of its own counts, so
+ * "Built with no outside help:" says nothing about the items.
+ */
+function readListTitle(text: string): Standing {
+  if (!text.endsWith(":")) return "CLEAR";
+  const title = text.replace(NOT_A_CUE, " ");
+  const [cue] = title.matchAll(CUE);
+  const subject = title.replace(CUE, " ").replace(LIST_WORDS, " ");
+  if (!cue || hasSubject(subject)) return "CLEAR";
+  return CUES.find(([name]) => cue.groups?.[name])?.[0] ?? "CLEAR";
+}
+
+/** A line that makes its own claim is not an item of a list of things not done. */
+const OWN_CLAIM = new RegExp(`^${DID.source}|\\b(?!0)\\d+(?:\\.\\d+)?\\+? years?\\b`, "i");
+const MAX_ITEM = 80;
+
+interface ListTitle {
+  standing: Standing;
+  /** Everything from the title to this item, word for word. */
+  quote: string;
+}
+
+/** For each line, the title of the list it is in, when that title limits or denies. */
+function findListTitles(lines: Line[]): (ListTitle | undefined)[] {
+  let title: (ListTitle & { section: string; isBulleted: boolean | null }) | undefined;
+  return lines.map((line) => {
+    const standing = readListTitle(line.text);
+    const isBulleted = withoutBullet(line.text) !== line.text;
+    // Word keeps no bullets, so there a short line without a full stop is an item.
+    const isItem =
+      title !== undefined &&
+      title.section === line.section &&
+      (title.isBulleted ?? isBulleted) === isBulleted &&
+      (isBulleted || (line.text.length <= MAX_ITEM && !line.text.endsWith("."))) &&
+      !line.text.endsWith(":") &&
+      !OWN_CLAIM.test(withoutBullet(line.text));
+    if (!title || !isItem) {
+      title =
+        standing === "CLEAR"
+          ? undefined
+          : { standing, quote: line.text, section: line.section, isBulleted: null };
+      return undefined;
+    }
+    title = { ...title, isBulleted, quote: `${title.quote} ${line.text}` };
+    return { standing: title.standing, quote: title.quote };
+  });
+}
+
 const LAST_WORD_IS_OPEN =
   /(?:,|\b(?:a|an|and|any|experience|for|in|knowledge|no|not|of|on|or|professional|production|the|to|used|using|with|without))$/i;
 /** A PDF breaks a sentence at the page edge. The cue may be on the other line. */
@@ -205,6 +270,7 @@ function inPieces(line: Line): Line[] {
 /** The lines of a document, each with what it says about its contents. */
 export function readStatements(text: string): Statement[] {
   const lines = readLines(text).flatMap(inPieces);
+  const titles = findListTitles(lines);
   return lines.map((line, index) => {
     const own = withoutBullet(line.text);
     const isBullet = own !== line.text;
@@ -220,14 +286,23 @@ export function readStatements(text: string): Statement[] {
         : "";
     const whole = before + own + after;
     const standings = readStandings(whole);
-    const standingAt = (at: number) => standings(at + before.length);
+    const ownStandingAt = (at: number) => standings(at + before.length);
+    const title = titles[index];
+    const standingAt = (at: number) => {
+      const standing = ownStandingAt(at);
+      return title && WEIGHT[title.standing] > WEIGHT[standing] ? title.standing : standing;
+    };
     return {
       text: own,
       section: line.section,
       standingAt,
       // "experience with Kubernetes" alone would hide the "no" on the line above.
-      quoteAt: (at) =>
-        standingAt(at) === "CLEAR" ? excerpt(own, at) : excerpt(whole, at + before.length),
+      // So would "Kubernetes" alone, in a list with the title "No experience with:".
+      quoteAt: (at) => {
+        const ownStanding = ownStandingAt(at);
+        if (title && standingAt(at) !== ownStanding && title.quote.length <= MAX_QUOTE) return title.quote;
+        return ownStanding === "CLEAR" ? excerpt(own, at) : excerpt(whole, at + before.length);
+      },
     };
   });
 }
