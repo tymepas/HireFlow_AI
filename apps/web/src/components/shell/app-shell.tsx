@@ -5,11 +5,12 @@ import { SidebarContent } from "./sidebar-content";
 
 interface AppShellProps {
   workspaceName: string;
+  userEmail: string | null;
   children: ReactNode;
 }
 
 /** The recruiter app's frame: a sidebar from lg up, a top bar with a menu below it. */
-export function AppShell({ workspaceName, children }: AppShellProps) {
+export function AppShell({ workspaceName, userEmail, children }: AppShellProps) {
   return (
     <div className="min-h-dvh lg:flex">
       <a
@@ -19,11 +20,11 @@ export function AppShell({ workspaceName, children }: AppShellProps) {
         Skip to content
       </a>
       <aside className="sticky top-0 hidden h-dvh w-58 shrink-0 overflow-y-auto border-r bg-card lg:block">
-        <SidebarContent workspaceName={workspaceName} />
+        <SidebarContent workspaceName={workspaceName} userEmail={userEmail} />
       </aside>
       <header className="sticky top-0 z-30 flex h-15 items-center justify-between border-b bg-card px-1 sm:px-3 lg:hidden">
         <Brand />
-        <MobileNav workspaceName={workspaceName} />
+        <MobileNav workspaceName={workspaceName} userEmail={userEmail} />
       </header>
       <main
         id="main"

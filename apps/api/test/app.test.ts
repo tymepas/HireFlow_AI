@@ -6,10 +6,11 @@ import {
   HealthResponseSchema,
   type EndpointContract,
 } from "@hireflow/shared";
-import { fixtureIds } from "@hireflow/shared/fixtures";
+import { currentUserFixture, fixtureIds } from "@hireflow/shared/fixtures";
 import { Router } from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
+import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { parseRequest } from "../src/middleware/validate.js";
 import { testApp } from "./helpers.js";
 
@@ -62,23 +63,22 @@ describe("proposed endpoints", () => {
   const proposed = Object.entries(endpoints as Record<string, EndpointContract>).filter(
     ([, contract]) => contract.status === "proposed",
   );
-  const pathFor = (contract: EndpointContract) =>
-    `${API_PREFIX}${contract.path.replace(/:\w+/g, fixtureIds.job)}`;
-  const send = (contract: EndpointContract) =>
-    request(testApp().app)[contract.method.toLowerCase() as "get"](pathFor(contract));
+  // Real sign-in and membership checks are covered in auth.test.ts.
+  const backend = {
+    verifyToken: async () => currentUserFixture.user,
+    prisma: { workspaceMember: { count: async () => 1 } } as unknown as PrismaClient,
+  };
 
   it.each(proposed)("%s answers 501", async (_name, contract) => {
-    const res = await send(contract).set("x-workspace-id", fixtureIds.workspace);
+    const path = `${API_PREFIX}${contract.path.replace(/:\w+/g, fixtureIds.job)}`;
+    const method = contract.method.toLowerCase() as "get" | "post" | "patch" | "delete";
+    const { app } = testApp({ backend });
+    const res = await request(app)[method](path).set({
+      Authorization: "Bearer a.b.c",
+      "x-workspace-id": fixtureIds.workspace,
+    });
     expect(res.status).toBe(501);
     expect(ApiErrorResponseSchema.parse(res.body).error.code).toBe("NOT_IMPLEMENTED");
-  });
-
-  it("require a valid workspace header", async () => {
-    const missing = await send(endpoints.listJobs);
-    expect(missing.status).toBe(400);
-    expect(missing.body.error.code).toBe("WORKSPACE_REQUIRED");
-    const invalid = await send(endpoints.listJobs).set("x-workspace-id", "1 OR 1=1");
-    expect(invalid.status).toBe(400);
   });
 });
 
@@ -93,7 +93,7 @@ describe("errors", () => {
     router.get("/boom", () => {
       throw new Error(`Failed for ${SECRET}`);
     });
-    return testApp(router);
+    return testApp({ router });
   }
 
   it("returns 404 in the shared error shape", async () => {

@@ -41,8 +41,9 @@ export const errorHandler =
     const appError = toAppError(error);
     const { requestId } = res.locals;
 
-    // Planned endpoints answer 501 by design. The request log already records them.
-    if (appError.status >= 500 && appError.code !== "NOT_IMPLEMENTED") {
+    // These two are expected answers, and the request log already records them.
+    const expected = appError.code === "NOT_IMPLEMENTED" || appError.code === "NOT_CONFIGURED";
+    if (appError.status >= 500 && !expected) {
       logger.error(
         { requestId, code: appError.code, ...describeUnexpected(appError.cause ?? appError) },
         "request failed",

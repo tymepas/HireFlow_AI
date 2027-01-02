@@ -2,18 +2,21 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { SignOutButton } from "@/features/auth";
 import { cn } from "@/lib/utils";
 import { Brand } from "./brand";
 import { isActivePath, NAV_ITEMS } from "./nav-items";
 
 interface SidebarContentProps {
   workspaceName: string;
+  /** Null when the account has no email address. */
+  userEmail: string | null;
   /** Lets the mobile menu close itself when a link is used. */
   onNavigate?: () => void;
 }
 
 /** Shared by the desktop sidebar and the mobile menu. */
-export function SidebarContent({ workspaceName, onNavigate }: SidebarContentProps) {
+export function SidebarContent({ workspaceName, userEmail, onNavigate }: SidebarContentProps) {
   const pathname = usePathname();
 
   return (
@@ -45,8 +48,13 @@ export function SidebarContent({ workspaceName, onNavigate }: SidebarContentProp
         </ul>
       </nav>
       <div className="border-t px-3 pt-4">
-        <p className="text-sm font-semibold">{workspaceName}</p>
-        <p className="text-[13px] leading-[19px] text-muted-foreground">Sample data</p>
+        <p className="text-sm font-semibold break-words">{workspaceName}</p>
+        {userEmail && (
+          <p className="text-[13px] leading-[19px] break-words text-muted-foreground">{userEmail}</p>
+        )}
+        <div className="mt-3">
+          <SignOutButton />
+        </div>
       </div>
     </div>
   );

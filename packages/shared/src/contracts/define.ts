@@ -2,9 +2,18 @@ import type { z } from "zod";
 import type { ApiErrorCode } from "../schemas/errors.js";
 
 export const API_PREFIX = "/api/v1";
-/** Scopes every request except health. This is isolation, not authentication. */
+/**
+ * Chooses which of the user's workspaces a request is for. It proves nothing: the
+ * API checks membership in the database on every request.
+ */
 export const WORKSPACE_HEADER = "x-workspace-id";
 export const REQUEST_ID_HEADER = "x-request-id";
+
+/**
+ * public: no sign-in. user: a verified access token. workspace: a verified access
+ * token and membership of the workspace named in WORKSPACE_HEADER.
+ */
+export type EndpointAccess = "public" | "user" | "workspace";
 
 export type FeatureOwner = "garvit" | "abhijit" | "shared";
 
@@ -16,7 +25,7 @@ export interface EndpointContract {
   owner: FeatureOwner;
   /** Flip to "implemented" in the same change that mounts the real route. */
   status: "implemented" | "proposed";
-  requiresWorkspace: boolean;
+  access: EndpointAccess;
   successStatus: 200 | 201 | 204;
   requestType: "none" | "json" | "multipart";
   params: z.ZodType | null;
@@ -25,7 +34,7 @@ export interface EndpointContract {
   body: z.ZodType | null;
   /** Null for 204 responses. */
   response: z.ZodType | null;
-  /** Errors beyond VALIDATION_ERROR, WORKSPACE_REQUIRED and INTERNAL_ERROR. */
+  /** Errors beyond validation, access and server errors, which any endpoint can return. */
   errors: readonly ApiErrorCode[];
 }
 

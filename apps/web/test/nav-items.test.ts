@@ -5,8 +5,9 @@ const activeOn = (pathname: string) =>
   NAV_ITEMS.filter((item) => isActivePath(item.href, pathname)).map((item) => item.label);
 
 describe("isActivePath", () => {
-  it("selects Dashboard only on the home page", () => {
-    expect(activeOn("/")).toEqual(["Dashboard"]);
+  it("selects Dashboard on its own page, not on the public landing page", () => {
+    expect(activeOn("/dashboard")).toEqual(["Dashboard"]);
+    expect(activeOn("/")).toEqual([]);
   });
 
   it("selects a section on its own page and the pages below it", () => {

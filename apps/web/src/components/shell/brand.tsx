@@ -4,7 +4,7 @@ import Link from "next/link";
 export function Brand({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Link
-      href="/"
+      href="/dashboard"
       onClick={onNavigate}
       className="flex min-h-11 items-center gap-2.5 rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >

@@ -23,7 +23,7 @@ describe("loadEnv", () => {
 
   it("requires database and storage settings in production", () => {
     expect(() => loadEnv({ NODE_ENV: "production" })).toThrow(
-      /DATABASE_URL[\s\S]*SUPABASE_URL[\s\S]*SUPABASE_SERVICE_ROLE_KEY/,
+      /DATABASE_URL[\s\S]*DATABASE_CA_CERT[\s\S]*SUPABASE_URL[\s\S]*SUPABASE_SERVICE_ROLE_KEY/,
     );
   });
 

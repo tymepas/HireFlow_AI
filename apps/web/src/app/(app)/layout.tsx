@@ -1,9 +1,7 @@
-import { workspaceFixture } from "@hireflow/shared/fixtures";
 import type { ReactNode } from "react";
-import { AppShell } from "@/components/shell/app-shell";
+import { ProtectedAppShell } from "@/components/shell/protected-app-shell";
 
-/** Every signed-in recruiter page. Sign-in will live outside this group. */
+/** Every signed-in recruiter page. Pages added to this group are protected too. */
 export default function AppLayout({ children }: { children: ReactNode }) {
-  // Replace with the signed-in recruiter's workspace once sign-in exists.
-  return <AppShell workspaceName={workspaceFixture.name}>{children}</AppShell>;
+  return <ProtectedAppShell>{children}</ProtectedAppShell>;
 }

@@ -9,7 +9,12 @@ import { SidebarContent } from "./sidebar-content";
 /** Matches Tailwind's lg breakpoint, where the sidebar replaces this menu. */
 const DESKTOP = "(min-width: 64rem)";
 
-export function MobileNav({ workspaceName }: { workspaceName: string }) {
+interface MobileNavProps {
+  workspaceName: string;
+  userEmail: string | null;
+}
+
+export function MobileNav({ workspaceName, userEmail }: MobileNavProps) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -35,7 +40,11 @@ export function MobileNav({ workspaceName }: { workspaceName: string }) {
           className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] overflow-y-auto border-r bg-card outline-none data-[state=open]:animate-in data-[state=open]:slide-in-from-left motion-reduce:animate-none"
         >
           <Dialog.Title className="sr-only">Menu</Dialog.Title>
-          <SidebarContent workspaceName={workspaceName} onNavigate={() => setOpen(false)} />
+          <SidebarContent
+            workspaceName={workspaceName}
+            userEmail={userEmail}
+            onNavigate={() => setOpen(false)}
+          />
           <Dialog.Close asChild>
             <Button
               variant="ghost"

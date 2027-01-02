@@ -1,6 +1,7 @@
 export * from "./schemas/common.js";
 export * from "./schemas/errors.js";
 export * from "./schemas/workspace.js";
+export * from "./schemas/auth.js";
 export * from "./schemas/job.js";
 export * from "./schemas/source.js";
 export * from "./schemas/candidate.js";
