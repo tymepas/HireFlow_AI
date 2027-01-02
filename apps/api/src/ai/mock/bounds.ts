@@ -5,7 +5,7 @@
  */
 
 /** Enough for a few sentences. The schemas allow 2,000. */
-const MAX_QUOTE = 600;
+export const MAX_QUOTE = 600;
 
 /** The start of a text, cut between words, without anything added. Safe to quote. */
 export function prefix(text: string, max: number): string {

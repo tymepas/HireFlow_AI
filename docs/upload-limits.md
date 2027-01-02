@@ -25,6 +25,15 @@ Two memory limits are needed. Node.js can limit JavaScript objects, but decompre
 
 **PDF:** pages are read one at a time, and reading stops at the first page with too much text.
 
+**The page count is checked.** A PDF says how many pages it has, but that number can be wrong, and the pages beyond it would be missing without a sign. So the reader walks the real page tree first:
+
+- The limit of 30 pages applies to the real number.
+- A file with more pages than it declares is refused as `CORRUPTED`. So is one whose page tree is damaged, or uses the same page twice.
+- Each page that is read must be the next one in the tree. Otherwise wrong counts inside the tree could cancel out, and one page would be read twice instead of another.
+- A file that declares too many pages is read in full, because nothing is missing.
+
+The walk uses the PDF library's own code, which is not part of its public interface. If an update removes it, every PDF is refused and the tests in `documents.test.ts` fail, so it cannot go unnoticed.
+
 | What happened | Result for that file |
 | --- | --- |
 | Over a limit, or the reader was stopped | `TOO_LONG` |

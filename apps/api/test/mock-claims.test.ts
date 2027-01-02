@@ -148,6 +148,69 @@ describe("what a sentence says about a skill", () => {
     expect(denial?.sources[0]?.passage).toContain("has no experience with Kubernetes.");
   });
 
+  it.each([
+    "Kubernetes: 0 years",
+    "0 years of Kubernetes experience",
+    "Kubernetes: 0 yrs",
+    "Kubernetes: 0+ years",
+    "Kubernetes: zero years",
+    "Kubernetes: 0",
+    "Kubernetes: 0/5",
+    "Kubernetes | 0 years",
+    "Kubernetes: N/A",
+    "Kubernetes: n.a.",
+    "Kubernetes: not applicable",
+    "Kubernetes (N/A), Docker (5 years)",
+    "No experience with:\n- Kubernetes\n- Terraform",
+    "No hands-on experience with the following tools:\n- Terraform\n- Kubernetes",
+    "Skills I do not have:\n- Kubernetes",
+    "Skills I don\u2019t have:\n\u2022 Docker\n\u2022 Kubernetes",
+    "Tools I have never used:\nTerraform\nKubernetes",
+    "Skills I lack:\n- Kubernetes",
+  ])("nothing, in numbers or as a list: %j", (text) => {
+    for (const document of [resume(text), `Asha Example\n\nSkills\n${text}`]) {
+      const skills = skillsIn(document);
+      expect(skills).not.toContain("Kubernetes");
+      expect(skills).not.toContain("Terraform");
+      const denial = evidenceFor("Kubernetes", document);
+      expect(denial).toMatchObject({ state: "unclear", hasConflict: false });
+      expect(denial?.summary).toBe("The documents say that the candidate has not done this.");
+      // The quote includes the title of the list, because the item alone says the opposite.
+      expect(denial?.sources[0]?.passage).toMatch(/\b0|zero|n\/a|n\.a|not|no |never|lack|don/i);
+    }
+  });
+
+  it.each([
+    ["Kubernetes: 10 years", ["Kubernetes"]],
+    ["Kubernetes: 5.0 years", ["Kubernetes"]],
+    ["Kubernetes: 0.5 years", ["Kubernetes"]],
+    ["Docker: 0 years, Kubernetes: 5 years", ["Kubernetes"]],
+    ["Docker: N/A, Kubernetes: 5 years", ["Kubernetes"]],
+    ["Ran Kubernetes with zero downtime.", ["Kubernetes"]],
+    ["Ran Kubernetes with 0 incidents in 3 years.", ["Kubernetes"]],
+    ["Scaled Kubernetes from 0 to 200 nodes.", ["Kubernetes"]],
+    ["Never missed an SLA running Kubernetes clusters.", ["Kubernetes"]],
+    ["Built with no outside help:\n- Kubernetes platform", ["Kubernetes"]],
+  ])("real experience beside a zero or a title: %j", (text, skills) => {
+    expect(skillsIn(resume(text))).toEqual(skills);
+    expect(stateOf("Kubernetes", resume(text))).toBe("supported");
+  });
+
+  it("ends a list of missing skills where the list ends", () => {
+    const list = "Skills I do not have:\n- Kubernetes\n- Terraform";
+    for (const rest of [
+      "\n\nExperience\nBuilt APIs in Python.",
+      "\n\nExperience\n- Built APIs in Python.",
+      "\nBuilt APIs in Python.",
+      "\n- Built APIs in Python.",
+      "\nSkills I have:\n- Python",
+    ]) {
+      expect(skillsIn(`Skills\n${list}${rest}`), rest).toEqual(["Python"]);
+    }
+    // Word documents lose their bullets.
+    expect(skillsIn("Skills\nNo experience with:\nKubernetes\nTerraform\nExperience\nBuilt APIs in Python.")).toEqual(["Python"]);
+  });
+
   it("does not let one bullet change the next", () => {
     expect(skillsIn("Experience\n- No experience with\n- Kubernetes in production")).toEqual(["Kubernetes"]);
   });

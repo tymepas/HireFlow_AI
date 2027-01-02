@@ -306,6 +306,20 @@ describe("what the resume really says (M6)", () => {
     expect(body.limitations.join(" ")).toContain("2 candidates are not shown, because their documents mention this only to say that they have not done it.");
   });
 
+  it("understands zeros, N/A and lists of missing skills", async () => {
+    const ask = await pool([
+      { name: "Zero", resume: "Skills\nKubernetes: 0 years" },
+      { name: "Not applicable", resume: "Skills\nKubernetes: N/A" },
+      { name: "List", resume: "Skills\nSkills I do not have:\n- Kubernetes\n- Terraform" },
+      { name: "Ten years", resume: "Skills\nKubernetes: 10 years" },
+      // The same line twice, with opposite meanings.
+      { name: "Both", resume: "Summary\nI have not used:\nKubernetes\nSkills\nKubernetes" },
+    ]);
+    const body = await ask("Who mentions Kubernetes?");
+    expect(names(body)).toEqual(["Both", "Ten years"]);
+    expect(body.limitations.join(" ")).toContain("3 candidates are not shown");
+  });
+
   it("does not take ordinary words for tools", async () => {
     const ask = await pool([
       { name: "Word", resume: "Summary\nI excel at teamwork and go the extra mile.\nStarted in Spring 2021." },

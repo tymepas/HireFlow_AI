@@ -13,7 +13,13 @@ import {
   groundInResume,
   looksLikeInstruction,
 } from "../src/services/source-verification.service.js";
-import { buildCompressedPdf, buildDocx, buildPdf } from "./support/documents.js";
+import {
+  buildCompressedPdf,
+  buildDocx,
+  buildPageTree,
+  buildPdf,
+  buildPdfFromObjects,
+} from "./support/documents.js";
 
 const lines = resumeText.split("\n").filter(Boolean);
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -190,6 +196,77 @@ describe("hostile PDF files", () => {
   it("stops at the first page with too much text", async () => {
     const pages = Array.from({ length: 30 }, () => Array.from({ length: 50 }, () => "word ".repeat(16)));
     expect(await reasonFor("cv.pdf", buildPdf(pages))).toBe("TOO_LONG");
+  });
+});
+
+describe("the page count of a PDF", () => {
+  const pages = (count: number) => Array.from({ length: count }, (_, i) => [`Page ${i + 1}`]);
+  const texts = (count: number, name = "Page") => Array.from({ length: count }, (_, i) => `${name} ${i + 1}`);
+  const readPages = async (file: Uint8Array): Promise<string | string[]> => (await extractDocument("cv.pdf", file)).text.split("\f");
+
+  it.each([1, 2, 30])("reads all %i pages when the count is right", async (count) => {
+    expect(await readPages(buildPdf(pages(count)))).toEqual(texts(count));
+    expect(await readPages(buildPageTree([{ texts: texts(count) }], { compressed: true }))).toEqual(texts(count));
+  });
+
+  it("still refuses 31 pages", async () => {
+    expect(await reasonFor("cv.pdf", buildPdf(pages(31)))).toBe("TOO_LONG");
+  });
+
+  // Before the check, each of these was accepted with the other pages missing.
+  it.each([
+    ["3 pages declared as 1", buildPdf(pages(3), { declaredPages: 1 }), "CORRUPTED"],
+    ["30 pages declared as 29", buildPdf(pages(30), { declaredPages: 29 }), "CORRUPTED"],
+    ["200 pages declared as 1", buildPdf(pages(200), { declaredPages: 1 }), "TOO_LONG"],
+    ["31 pages declared as 30", buildPdf(pages(31), { declaredPages: 30 }), "TOO_LONG"],
+    ["compressed objects", buildPageTree([{ texts: texts(3) }], { declaredPages: 1, compressed: true }), "CORRUPTED"],
+    ["a branch left out", buildPageTree([{ texts: texts(2) }, { texts: texts(3, "Hidden") }], { declaredPages: 2 }), "CORRUPTED"],
+    ["a branch declared as empty", buildPageTree([{ texts: texts(2, "Hidden"), declared: 0 }, { texts: texts(3) }], { declaredPages: 3 }), "CORRUPTED"],
+    [
+      "pages written inside the tree, without an object of their own",
+      buildPdfFromObjects({
+        1: "<< /Type /Catalog /Pages 2 0 R >>",
+        2: "<< /Type /Pages /Count 1 /Kids [3 0 R << /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>] >>",
+        3: "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>",
+      }),
+      "CORRUPTED",
+    ],
+  ])("refuses %s", async (_name, file, reason) => {
+    expect(await reasonFor("cv.pdf", file)).toBe(reason);
+  });
+
+  it("never reads one page twice and leaves another one out", async () => {
+    // The total is right every time. Only the counts inside the tree are wrong.
+    const complete = ["A 1", "A 2", "B 1", "C 1"];
+    for (const [a, b, c] of [[2, 1, 1], [1, 2, 1], [3, 0, 1], [3, 1, 0], [0, 4, 0], [1, 1, 2]]) {
+      const file = buildPageTree([
+        { texts: ["A 1", "A 2"], declared: a },
+        { texts: ["B 1"], declared: b },
+        { texts: ["C 1"], declared: c },
+      ]);
+      const result = await readPages(file).catch((error: unknown) => (error as DocumentRejectedError).reason);
+      expect([complete, "CORRUPTED"], `${a} ${b} ${c}`).toContainEqual(result);
+    }
+  });
+
+  it("reads everything when the count is too high, because nothing is missing", async () => {
+    expect(await readPages(buildPdf(pages(3), { declaredPages: 9 }))).toEqual(texts(3));
+  });
+
+  it("accepts a page that an editor removed from the tree but left in the file", async () => {
+    const page = (content: number) =>
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${content} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`;
+    const content = (text: string) => `<< /Length ${text.length + 31} >>\nstream\nBT /F1 11 Tf 50 780 Td (${text}) Tj ET\nendstream`;
+    const file = buildPdfFromObjects({
+      1: "<< /Type /Catalog /Pages 2 0 R >>",
+      2: "<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+      3: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      4: page(5),
+      5: content("Kept"),
+      6: page(7),
+      7: content("Removed"),
+    });
+    expect(await readPages(file)).toEqual(["Kept"]);
   });
 });
 

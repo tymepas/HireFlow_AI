@@ -403,8 +403,10 @@ function findInResumes(
       // Enough to show. Reading on would only cost time.
       if (clear.length >= MAX_PASSAGES) return { clear, limited, isDenied };
       if (read.has(statement.text)) continue;
-      read.add(statement.text);
       const found = standingOf(statement, topic);
+      // Only when it cannot change: the same words can also be in a list of skills
+      // that the candidate does not have.
+      if (!found || found.standing === "CLEAR") read.add(statement.text);
       if (!found) continue;
       if (found.standing === "DENIED") {
         isDenied = true;
