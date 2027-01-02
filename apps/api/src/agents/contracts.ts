@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { AgentName } from "../ai/provider.js";
 import { candidateQueryPrompt } from "../prompts/candidate-query.js";
 import { evidenceMappingPrompt } from "../prompts/evidence-mapping.js";
+import { interviewIntelligencePrompt } from "../prompts/interview-intelligence.js";
 import { resumeIntelligencePrompt } from "../prompts/resume-intelligence.js";
 import { CandidateQueryPlanSchema } from "../queries/plan.js";
 
@@ -37,6 +38,11 @@ const defineAgent = <I extends z.ZodType, O extends z.ZodType>(contract: AgentCo
   contract;
 
 const SourceTextSchema = z.strictObject({ id: IdSchema, text: z.string().min(1).max(200_000) });
+/** An interview note, with the question it answers when there was one. */
+const InterviewNoteTextSchema = SourceTextSchema.extend({
+  question: z.string().nullable(),
+  requirementId: IdSchema.nullable(),
+});
 const requirements = z
   .array(
     JobRequirementSchema.pick({ id: true, label: true, description: true, importance: true }),
@@ -129,7 +135,7 @@ export const resumeIntelligenceAgent = defineAgent({
 export const EvidenceMappingInputSchema = z.strictObject({
   requirements,
   documents: z.array(SourceTextSchema),
-  notes: z.array(SourceTextSchema),
+  notes: z.array(InterviewNoteTextSchema),
   /** The approved ledger. Omit requirements from the output when nothing should change. */
   currentEvidence,
 });
@@ -156,31 +162,37 @@ export const evidenceMappingAgent = defineAgent({
   buildPrompt: evidenceMappingPrompt,
 });
 
+export const InterviewIntelligenceInputSchema = z.strictObject({
+  mode: z.enum(["INITIAL", "FOLLOW_UP"]),
+  count: z.number().int().min(1).max(15),
+  /** The requirements to ask about, most important gap first. */
+  requirements,
+  /** Approved by a person. */
+  currentEvidence,
+  /** The candidate's resumes. Nobody has reviewed what they claim. */
+  documents: z.array(SourceTextSchema),
+  previousQuestions: z.array(z.string()),
+  /** The notes to follow up. Empty for initial questions. */
+  notes: z.array(InterviewNoteTextSchema),
+});
+export type InterviewIntelligenceInput = z.infer<typeof InterviewIntelligenceInputSchema>;
+
+export const QuestionSuggestionSchema = z.strictObject({
+  requirementId: IdSchema,
+  /** The note that prompted a follow-up. Null for initial questions. */
+  noteId: IdSchema.nullable(),
+  text: boundedText(1_000),
+  rationale: boundedText(1_000),
+});
+export type QuestionSuggestion = z.infer<typeof QuestionSuggestionSchema>;
+
 export const interviewIntelligenceAgent = defineAgent({
   name: "interview-intelligence",
-  owner: "abhijit",
+  owner: "garvit",
   purpose: "Write initial and follow-up questions that explore evidence gaps",
-  input: z.strictObject({
-    mode: z.enum(["INITIAL", "FOLLOW_UP"]),
-    count: z.number().int().min(1).max(15),
-    requirements,
-    currentEvidence,
-    previousQuestions: z.array(z.string()),
-    /** Required for follow-ups. */
-    notes: z.array(SourceTextSchema),
-  }),
-  output: z.strictObject({
-    questions: z
-      .array(
-        z.strictObject({
-          requirementId: IdSchema,
-          text: boundedText(1_000),
-          rationale: boundedText(1_000),
-        }),
-      )
-      .min(1),
-  }),
-  buildPrompt: null,
+  input: InterviewIntelligenceInputSchema,
+  output: z.strictObject({ questions: z.array(QuestionSuggestionSchema).max(30) }),
+  buildPrompt: interviewIntelligencePrompt,
 });
 
 export const candidateQueryAgent = defineAgent({

@@ -1,14 +1,15 @@
-import { interviewQuestionFixtures, requirementFixtures } from "@hireflow/shared/fixtures";
-import type { EvidenceMappingInput } from "../agents/contracts.js";
+import { requirementFixtures } from "@hireflow/shared/fixtures";
+import type { EvidenceMappingInput, InterviewIntelligenceInput } from "../agents/contracts.js";
 import { mockCandidateQuery } from "./mock/candidate-query.js";
 import { mockEvidenceMapping } from "./mock/evidence-mapping.js";
+import { mockInterviewIntelligence } from "./mock/interview-intelligence.js";
 import { mockResumeIntelligence } from "./mock/resume-intelligence.js";
 import type { AgentName, AiProvider, StructuredRequest, StructuredResult } from "./provider.js";
 
 /**
- * Deterministic answers without a model. The resume, evidence and question
- * agents apply simple rules to their real input. The other two still return fixed
- * fixtures that ignore it. Every result is labelled as mock output.
+ * Deterministic answers without a model. Every agent applies simple rules to its
+ * real input, except the JD Analyzer, which still returns fixed fixtures. Every
+ * result is labelled as mock output.
  */
 const MOCKS: Record<AgentName, (input: never) => unknown> = {
   "resume-intelligence": (input: { document: { text: string } }) => mockResumeIntelligence(input),
@@ -25,11 +26,7 @@ const MOCKS: Record<AgentName, (input: never) => unknown> = {
       }),
     ),
   }),
-  "interview-intelligence": () => ({
-    questions: interviewQuestionFixtures
-      .filter((question) => question.kind === "INITIAL")
-      .map(({ requirementId, text, rationale }) => ({ requirementId, text, rationale })),
-  }),
+  "interview-intelligence": (input: InterviewIntelligenceInput) => mockInterviewIntelligence(input),
 };
 
 export class MockProvider implements AiProvider {

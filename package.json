@@ -33,7 +33,8 @@
     "demo:resumes": "npm run demo:resumes -w @hireflow/api",
     "ai:evaluate": "npm run ai:evaluate -w @hireflow/api",
     "supabase:verify-resumes": "npm run supabase:verify-resumes -w @hireflow/api",
-    "supabase:verify-queries": "npm run supabase:verify-queries -w @hireflow/api"
+    "supabase:verify-queries": "npm run supabase:verify-queries -w @hireflow/api",
+    "supabase:verify-interviews": "npm run supabase:verify-interviews -w @hireflow/api"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

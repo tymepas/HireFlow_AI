@@ -1,14 +1,22 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/shell/coming-soon";
-import { PageHeader } from "@/components/shell/page-header";
+import { RequireWorkspace } from "@/features/auth";
+import { InterviewsScreen } from "@/features/interviews/interviews-screen";
 
 export const metadata: Metadata = { title: "Interviews" };
 
-export default function InterviewsPage() {
+export default async function InterviewsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { job, candidate } = await searchParams;
   return (
-    <>
-      <PageHeader title="Interviews" />
-      <ComingSoon>Interview questions, notes and proposed evidence updates will appear here.</ComingSoon>
-    </>
+    <RequireWorkspace>
+      <h1 className="text-[28px] leading-[34px] font-semibold tracking-[-0.015em]">Interviews</h1>
+      <InterviewsScreen
+        jobId={typeof job === "string" ? job : null}
+        candidateId={typeof candidate === "string" ? candidate : null}
+      />
+    </RequireWorkspace>
   );
 }

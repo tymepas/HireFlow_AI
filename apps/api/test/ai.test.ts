@@ -36,7 +36,15 @@ const requirementId = "00000003-0000-4000-8000-000000000001";
 const source = { id: "00000005-0000-4000-8000-000000000001", text: resumeText };
 const mockInputs: Record<AgentName, unknown> = {
   "jd-analyzer": {},
-  "interview-intelligence": {},
+  "interview-intelligence": {
+    mode: "INITIAL",
+    count: 3,
+    requirements: requirementFixtures,
+    currentEvidence: [],
+    documents: [source],
+    previousQuestions: [],
+    notes: [],
+  },
   "candidate-query": { question: "Who mentions TypeScript?" },
   "resume-intelligence": { document: source },
   "evidence-mapping": {
@@ -54,6 +62,7 @@ describe("agent contracts", () => {
     expect(ready.map((agent) => agent.name)).toEqual([
       "resume-intelligence",
       "evidence-mapping",
+      "interview-intelligence",
       "candidate-query",
     ]);
   });
