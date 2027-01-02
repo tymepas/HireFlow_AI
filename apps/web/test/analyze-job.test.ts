@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   afterFailure,
   ANALYSIS_TIMEOUT_MS,
+  awaitsApproval,
   canAnalyze,
   describeJob,
+  describeResult,
   explainAnalysisFailure,
   runningAnalysis,
   startAnalysis,
@@ -18,6 +20,9 @@ const job = (changes: Partial<Job> = {}, requirements: JobDetail["requirements"]
   requirements,
 });
 const draft = job({ status: "DRAFT" });
+/** An analysis saves requirements and leaves the job a DRAFT. */
+const analyzed = job({ status: "DRAFT" }, jobDetailFixture.requirements);
+const FOUND = "Analysis finished. 5 requirements found, waiting for a recruiter's approval.";
 const LATER = "2027-01-02T12:00:00.000Z";
 
 describe("ANALYSIS_TIMEOUT_MS", () => {
@@ -79,11 +84,21 @@ describe("explainAnalysisFailure", () => {
   });
 });
 
+describe("awaitsApproval", () => {
+  it("is true only for a draft that has requirements", () => {
+    expect(awaitsApproval(analyzed)).toBe(true);
+    expect(awaitsApproval(draft)).toBe(false);
+    // READY means that a recruiter has approved them.
+    expect(awaitsApproval(jobDetailFixture)).toBe(false);
+  });
+});
+
 describe("canAnalyze", () => {
   it("offers an analysis only where there is nothing to replace", () => {
     expect(canAnalyze(draft)).toBe(true);
     expect(canAnalyze(job({ status: "FAILED" }))).toBe(true);
-    expect(canAnalyze(job({ status: "READY" }))).toBe(true);
+    expect(canAnalyze(analyzed)).toBe(false);
+    expect(canAnalyze(job({ status: "READY" }))).toBe(false);
     expect(canAnalyze(jobDetailFixture)).toBe(false);
     expect(canAnalyze(job({ status: "ANALYZING" }))).toBe(false);
     expect(canAnalyze(job({ status: "ARCHIVED" }))).toBe(false);
@@ -91,12 +106,34 @@ describe("canAnalyze", () => {
 });
 
 describe("describeJob", () => {
-  it("counts the requirements", () => {
+  it("counts a draft's requirements and says that they are not approved", () => {
     const [first] = jobDetailFixture.requirements;
     if (!first) throw new Error("The fixture has no requirements");
-    expect(describeJob(jobDetailFixture).text).toBe("Analysis finished. 5 requirements found.");
-    expect(describeJob(job({}, [first])).text).toBe("Analysis finished. 1 requirement found.");
-    expect(describeJob(job()).text).toMatch(/No requirements were found/);
+    expect(describeJob(analyzed).text).toBe(FOUND);
+    expect(describeJob(job({ status: "DRAFT" }, [first])).text).toMatch(/ 1 requirement found, /);
+  });
+
+  it("calls requirements approved only when the job is READY", () => {
+    expect(describeJob(jobDetailFixture).text).toMatch(/requirements are approved/);
+    for (const status of ["DRAFT", "ANALYZING", "FAILED", "ARCHIVED"] as const) {
+      const { text } = describeJob(job({ status }, jobDetailFixture.requirements));
+      expect(text, status).not.toMatch(/approved|is ready/);
+    }
+  });
+
+  it("does not guess whether a draft without requirements was analyzed", () => {
+    expect(describeJob(draft).text).toBe("Job reloaded. It has no requirements yet.");
+  });
+});
+
+describe("describeResult", () => {
+  it("says when the analysis found nothing, which only its answer can show", () => {
+    expect(describeResult(draft).text).toMatch(/No requirements were found/);
+  });
+
+  it("otherwise describes the job", () => {
+    expect(describeResult(analyzed).text).toBe(FOUND);
+    expect(describeResult(job({ status: "FAILED" }))).toEqual(describeJob(job({ status: "FAILED" })));
   });
 });
 
@@ -116,19 +153,19 @@ describe("afterFailure", () => {
   it("reports what the server did when the job has changed", () => {
     const text = (before: JobDetail, after: JobDetail) =>
       afterFailure(unconfirmed, before, after).notice.text;
-    expect(text(draft, jobDetailFixture)).toBe("Analysis finished. 5 requirements found.");
+    // Still a DRAFT with the same time. Only the requirements tell them apart.
+    expect(text(draft, analyzed)).toBe(FOUND);
     expect(text(draft, job({ status: "ANALYZING" }))).toMatch(/still running/);
     expect(text(draft, job({ status: "FAILED" }))).toMatch(/failed/);
-    // The same empty result twice. Only the time tells them apart.
-    expect(text(job(), job({ updatedAt: LATER }))).toMatch(/No requirements were found/);
-    expect(text(job(), job())).toMatch(/did not get an answer/);
+    // No requirements before or after. Only the time tells them apart.
+    expect(text(draft, job({ status: "DRAFT", updatedAt: LATER }))).toMatch(/no requirements yet/);
   });
 
   it("asks for a check after a conflict, unless nothing could be analyzed anyway", () => {
     const conflict = { kind: "conflict" } as const;
     expect(afterFailure(conflict, draft, undefined).mustCheck).toBe(true);
     expect(afterFailure(conflict, draft, draft).mustCheck).toBe(true);
-    expect(afterFailure(conflict, draft, jobDetailFixture).mustCheck).toBe(false);
+    expect(afterFailure(conflict, draft, analyzed).mustCheck).toBe(false);
   });
 
   it("keeps the reason for a clear failure, also when the job could not be read", () => {
@@ -150,8 +187,8 @@ describe("startAnalysis", () => {
     expect(runningAnalysis("b")).toBeNull();
     expect(send).toHaveBeenCalledTimes(1);
 
-    answer(jobDetailFixture);
-    expect(await first.answer).toEqual({ detail: jobDetailFixture });
+    answer(analyzed);
+    expect(await first.answer).toEqual({ detail: analyzed });
     expect(runningAnalysis("a")).toBeNull();
     expect(startAnalysis("a", draft, send)).not.toBe(first);
     expect(send).toHaveBeenCalledTimes(2);

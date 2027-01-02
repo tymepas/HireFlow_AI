@@ -93,15 +93,17 @@ If step 2 finds a newer revision, everything rolls back and the proposal stays o
 
 Both take a `reviewerId`. The routes pass the verified user's ID, and the request has no field for it.
 
-## Putting the candidate screens in the application shell
+## Pages in the application shell
 
-After both branches are merged:
+Every page in `app/(app)` is inside the shell. `(app)/layout.tsx` renders `ProtectedAppShell`, which wraps `AppShell` in `RequireAuth`:
 
-1. Keep this version of `app/(app)/candidates/page.tsx`. It replaces the placeholder.
-2. Once `(app)/layout.tsx` uses `RequireAuth`, change `RequireWorkspace` to return only a `<div className="max-w-5xl space-y-6">`, or remove it from the two pages.
-3. The `evidence-*`, `source-highlight`, `warning-foreground` and `font-serif` styles come from the final design tokens. Without them the states still have text labels.
+- **`RequireAuth`** checks the session and the workspace once, for all of these pages.
+- **`AppShell`** shows the navigation, the workspace name and the user's email, and sets the page margins.
+- **`RequireWorkspace`** only gives the candidate, interview and report pages a readable width (`max-w-5xl`) and spacing. It does not check the session, so **do not use it to protect a page outside `(app)`:** use `RequireAuth` there.
 
-This was tried in a temporary merge with pull request 2, and the browser tests passed inside the shell.
+This controls what is shown. The API checks the token and workspace on every request as well.
+
+The `evidence-*`, `source-highlight` and `warning-foreground` colors come from `styles/tokens.css`. Evidence states also have text labels, so they never depend on color alone.
 
 ## Changing the database
 

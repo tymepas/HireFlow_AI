@@ -23,9 +23,9 @@ export const IMPORTANCE_LABEL: Record<RequirementImportance, string> = {
 
 /** Why a job has no requirements to show. */
 export const NO_REQUIREMENTS: Record<JobStatus, string> = {
-  DRAFT: "This description has not been analyzed yet.",
+  DRAFT: "No requirements have been found in this description yet.",
   ANALYZING: "This description is being analyzed.",
-  READY: "The analysis did not find any requirements in this description.",
+  READY: "This job was marked ready without any requirements.",
   FAILED: "The analysis failed, so no requirements were saved.",
   ARCHIVED: "This job was archived without any requirements.",
 };

@@ -7,6 +7,7 @@ import {
   afterFailure,
   ANALYSIS_TIMEOUT_MS,
   describeJob,
+  describeResult,
   JOB_GONE,
   RELOAD_FAILED,
   RELOAD_TIMEOUT_MS,
@@ -81,7 +82,7 @@ export function useJobAnalysis(jobId: string, loaded: JobDetail | null | undefin
       const answer = await analysis.answer;
       if (!current) return;
       if ("detail" in answer) {
-        finish({ latest: answer.detail, notice: describeJob(answer.detail), mustCheck: false });
+        finish({ latest: answer.detail, notice: describeResult(answer.detail), mustCheck: false });
         return;
       }
       const { failure } = answer;

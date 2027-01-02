@@ -30,7 +30,9 @@ function hold(answer: Answer) {
 }
 
 const draft = job({ status: "DRAFT" });
-const analyzed = job({ status: "READY" }, requirementFixtures);
+/** An analysis never approves what it found, so the job is still a DRAFT. */
+const analyzed = job({ status: "DRAFT" }, requirementFixtures);
+const FOUND = "Analysis finished. 5 requirements found, waiting for a recruiter's approval.";
 
 /** Opens the job. `server.job` answers each read, and `server.analyze` each analysis. */
 async function openJob(page: Page, first: Answer, analyze: Answer = analyzed) {
@@ -72,7 +74,7 @@ test("analyzes a draft and shows the requirements from the answer", async ({ pag
   const { answer, release } = hold(analyzed);
   const server = await openJob(page, draft, answer);
   await expect(status(page, "Draft")).toBeVisible();
-  await expect(requirements(page)).toContainText("This description has not been analyzed yet.");
+  await expect(requirements(page)).toContainText("No requirements have been found in this description yet.");
   const reads = server.reads;
 
   await analyzeButton(page).click();
@@ -84,11 +86,13 @@ test("analyzes a draft and shows the requirements from the answer", async ({ pag
   await expect(requirements(page)).toContainText("This description is being analyzed.");
 
   release();
-  await expect(note(page)).toHaveText("Analysis finished. 5 requirements found.");
+  await expect(note(page)).toHaveText(FOUND);
   // The button is gone, so the focus moves to the result.
   await expect(note(page).getByRole("paragraph")).toBeFocused();
   await expect(main(page).getByRole("button")).toHaveCount(0);
-  await expect(status(page, "Ready")).toBeVisible();
+  await expect(status(page, "Draft")).toBeVisible();
+  await expect(status(page, "Ready")).toBeHidden();
+  await expect(requirements(page)).toContainText("Awaiting approval.");
   await expect(requirements(page).getByRole("blockquote")).toHaveText(
     requirementFixtures.map(({ sourceExcerpt }) => sourceExcerpt),
   );
@@ -98,15 +102,16 @@ test("analyzes a draft and shows the requirements from the answer", async ({ pag
 });
 
 test("says when the analysis found nothing, and offers another", async ({ page }) => {
-  const server = await openJob(page, draft, job({ status: "READY" }));
+  const server = await openJob(page, draft, draft);
   await analyzeButton(page).click();
   await expect(note(page)).toHaveText(
     "Analysis finished. No requirements were found in this description.",
   );
-  await expect(status(page, "Ready")).toBeVisible();
-  await expect(requirements(page)).toContainText("The analysis did not find any requirements");
+  await expect(status(page, "Draft")).toBeVisible();
+  await expect(requirements(page)).toContainText("No requirements have been found");
+  await expect(requirements(page)).not.toContainText("Awaiting approval.");
   server.analyze = analyzed;
-  await button(page, "Analyze JD again").click();
+  await analyzeButton(page).click();
   await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
   expect(server.sent).toHaveLength(2);
 });
@@ -144,7 +149,7 @@ for (const [code, httpStatus, message] of [
 
     server.analyze = analyzed;
     await button(page, "Analyze JD again").click();
-    await expect(note(page)).toHaveText("Analysis finished. 5 requirements found.");
+    await expect(note(page)).toHaveText(FOUND);
     await expect(alert(page)).toBeHidden();
     expect(server.sent).toHaveLength(2);
   });
@@ -215,7 +220,7 @@ test("offers only a check while the job cannot be read either", async ({ page })
 
   server.job = draft;
   await button(page, "Check job status").click();
-  await expect(note(page)).toHaveText("Job reloaded. It has not been analyzed yet.");
+  await expect(note(page)).toHaveText("Job reloaded. It has no requirements yet.");
   await expect(analyzeButton(page)).toBeVisible();
   expect(server.sent).toHaveLength(1);
 });
@@ -224,7 +229,7 @@ test("shows a result that was saved although the answer was lost", async ({ page
   const server = await openJob(page, draft, refuse(500, "INTERNAL_ERROR"));
   server.job = analyzed;
   await analyzeButton(page).click();
-  await expect(note(page)).toHaveText("Analysis finished. 5 requirements found.");
+  await expect(note(page)).toHaveText(FOUND);
   await expect(requirements(page).getByRole("listitem")).toHaveCount(5);
   await expect(alert(page)).toBeHidden();
   expect(server.sent).toHaveLength(1);
@@ -258,7 +263,7 @@ test("checks on an analysis that was started elsewhere", async ({ page }) => {
   await expect(note(page)).toContainText("The analysis is still running.");
   server.job = analyzed;
   await button(page, "Check job status").click();
-  await expect(note(page)).toHaveText("Analysis finished. 5 requirements found.");
+  await expect(note(page)).toHaveText(FOUND);
   expect(server.sent).toHaveLength(0);
 });
 
@@ -274,12 +279,13 @@ test("leaving the page and coming back does not offer a second analysis", async 
   await expect(status(page, "Analyzing")).toBeVisible();
   await pressAnyway(page, "Analyzing…");
   release();
-  await expect(note(page)).toHaveText("Analysis finished. 5 requirements found.");
+  await expect(note(page)).toHaveText(FOUND);
   expect(server.sent).toHaveLength(1);
 });
 
 for (const [name, answer] of [
-  ["an analyzed job", analyzed],
+  ["an analyzed draft", analyzed],
+  ["an approved job", job({ status: "READY" }, requirementFixtures)],
   ["an archived job", job({ status: "ARCHIVED" })],
 ] as const) {
   test(`offers no analysis for ${name}`, async ({ page }) => {

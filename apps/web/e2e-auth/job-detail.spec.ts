@@ -84,6 +84,7 @@ test("shows a loading note, then the job's details and full description", async 
   // innerText keeps the line breaks that the reader sees.
   const shown = await description(page).getByRole("paragraph").innerText();
   expect(shown).toBe(jobFixture.description);
+  await expect(main.getByText("Awaiting approval.")).toBeHidden();
   // Read-only: nothing to edit, approve or analyze.
   await expect(main.getByRole("button")).toHaveCount(0);
   await expect(main.getByRole("textbox")).toHaveCount(0);
@@ -113,8 +114,22 @@ test("lists requirements in order, each with its source excerpt", async ({ page 
   await expect(items.nth(3)).toContainText("Nice to have · Experience");
 });
 
+test("shows an analyzed draft as awaiting approval, not as ready", async ({ page }) => {
+  await page.route(DETAIL, (route) => route.fulfill(detail({ status: "DRAFT" })));
+  await openJob(page);
+  const main = page.getByRole("main");
+  await expect(main.getByText("Draft", { exact: true })).toBeVisible();
+  await expect(main.getByText("Ready", { exact: true })).toBeHidden();
+  await expect(requirements(page)).toContainText(
+    "Awaiting approval. This job stays a draft until a recruiter approves these requirements.",
+  );
+  await expect(requirements(page).getByRole("listitem")).toHaveCount(requirementFixtures.length);
+  // Nothing can approve them yet, and another analysis would replace them.
+  await expect(main.getByRole("button")).toHaveCount(0);
+});
+
 for (const [status, note] of [
-  ["DRAFT", "This description has not been analyzed yet."],
+  ["DRAFT", "No requirements have been found in this description yet."],
   ["FAILED", "The analysis failed, so no requirements were saved."],
 ] as const) {
   test(`explains why a ${status} job has no requirements`, async ({ page }) => {

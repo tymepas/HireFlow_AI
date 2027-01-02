@@ -11,7 +11,7 @@ import { useAuth } from "@/features/auth";
 import { formatDate } from "@/lib/format";
 import { useApiData } from "@/lib/use-api-data";
 import { cn } from "@/lib/utils";
-import { canAnalyze, type Notice } from "./analyze-job";
+import { awaitsApproval, canAnalyze, type Notice } from "./analyze-job";
 import {
   CATEGORY_LABEL,
   IMPORTANCE_LABEL,
@@ -119,7 +119,11 @@ function JobDetailContent({ jobId }: { jobId: string }) {
       <AnalysisNote phase={phase} notice={notice} />
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <Description text={job.description} />
-        <Requirements status={status} requirements={requirements} />
+        <Requirements
+          status={status}
+          requirements={requirements}
+          unapproved={awaitsApproval(analysis.detail)}
+        />
       </div>
     </>
   );
@@ -228,9 +232,11 @@ function Description({ text }: { text: string }) {
 function Requirements({
   status,
   requirements,
+  unapproved,
 }: {
   status: Job["status"];
   requirements: JobRequirement[];
+  unapproved: boolean;
 }) {
   return (
     <section aria-labelledby="job-requirements" className="rounded-lg border bg-card shadow-xs">
@@ -240,6 +246,12 @@ function Requirements({
       >
         Requirements found
       </h2>
+      {unapproved && (
+        <p className="border-b px-4 py-3 text-sm text-muted-foreground sm:px-5">
+          <span className="font-medium text-foreground">Awaiting approval.</span> This job stays a
+          draft until a recruiter approves these requirements.
+        </p>
+      )}
       {requirements.length === 0 ? (
         <div className="space-y-1 px-4 py-5 sm:px-5">
           <h3 className="text-sm font-semibold">No requirements to show</h3>

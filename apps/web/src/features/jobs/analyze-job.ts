@@ -74,36 +74,51 @@ export function explainAnalysisFailure(error: unknown): AnalysisFailure {
 const refused = (message: string): AnalysisFailure => ({ kind: "refused", message });
 
 /**
- * Jobs that already have requirements are left alone: another analysis would replace them.
- * The API has the last word, and answers CONFLICT when it does not allow one.
+ * True while the requirements from an analysis wait for a recruiter. An analysis never
+ * approves them, so the job stays a DRAFT. Only the approval makes it READY.
  */
-export function canAnalyze({ job, requirements }: JobDetail): boolean {
-  if (job.status === "READY") return requirements.length === 0;
-  return job.status === "DRAFT" || job.status === "FAILED";
+export const awaitsApproval = ({ job, requirements }: JobDetail) =>
+  job.status === "DRAFT" && requirements.length > 0;
+
+/**
+ * Drafts that already have requirements are left alone: another analysis would replace
+ * them. So are READY jobs, whose requirements are approved. The API has the last word,
+ * and answers CONFLICT when it does not allow one.
+ */
+export function canAnalyze(detail: JobDetail): boolean {
+  const { status } = detail.job;
+  return status === "FAILED" || (status === "DRAFT" && !awaitsApproval(detail));
+}
+
+/** What to say about the answer to an analysis. */
+export function describeResult(detail: JobDetail): Notice {
+  // Only the answer itself shows this. Read again, the job looks like one never analyzed.
+  if (detail.job.status === "DRAFT" && detail.requirements.length === 0) {
+    return {
+      tone: "info",
+      text: "Analysis finished. No requirements were found in this description.",
+    };
+  }
+  return describeJob(detail);
 }
 
 /** What to say about a job that the server has just described. */
 export function describeJob({ job, requirements }: JobDetail): Notice {
   switch (job.status) {
-    case "READY": {
+    case "DRAFT": {
       const count = requirements.length;
-      if (count === 0) {
-        return {
-          tone: "info",
-          text: "Analysis finished. No requirements were found in this description.",
-        };
-      }
+      if (count === 0) return { tone: "info", text: "Job reloaded. It has no requirements yet." };
       return {
         tone: "info",
-        text: `Analysis finished. ${count} ${count === 1 ? "requirement" : "requirements"} found.`,
+        text: `Analysis finished. ${count} ${count === 1 ? "requirement" : "requirements"} found, waiting for a recruiter's approval.`,
       };
     }
+    case "READY":
+      return { tone: "info", text: "Job reloaded. It is ready: its requirements are approved." };
     case "ANALYZING":
       return { tone: "info", text: "The analysis is still running. Check again in a minute." };
     case "FAILED":
       return { tone: "error", text: "The last analysis of this description failed." };
-    case "DRAFT":
-      return { tone: "info", text: "Job reloaded. It has not been analyzed yet." };
     case "ARCHIVED":
       return { tone: "info", text: "Job reloaded. It is archived, so it cannot be analyzed." };
   }
@@ -161,9 +176,14 @@ export function afterFailure(
   }
 }
 
-/** True when the server worked on the job after `before` was read. */
+/**
+ * True when the server worked on the job after `before` was read. An analyzed job is still
+ * a DRAFT, and saving requirements need not change the job's own `updatedAt`.
+ */
 const hasMoved = (before: JobDetail, after: JobDetail) =>
-  after.job.status !== before.job.status || after.job.updatedAt !== before.job.updatedAt;
+  after.job.status !== before.job.status ||
+  after.job.updatedAt !== before.job.updatedAt ||
+  after.requirements.length !== before.requirements.length;
 
 export interface Analysis {
   /** The job when the analysis was requested. */
