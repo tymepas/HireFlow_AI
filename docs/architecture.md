@@ -18,7 +18,7 @@ flowchart LR
   X -.-> A
 ```
 
-Only the API holds secret credentials. The browser talks to Supabase for sign-in only, with a public key. All data goes through the API, which verifies the token and workspace membership on every request. See [auth.md](auth.md). A Supabase development project is in use. Hosting and live Anthropic calls are not set up yet.
+Only the API holds secret credentials. The browser talks to Supabase for sign-in only, with a public key. All data goes through the API, which verifies the token and workspace membership on every request. See [auth.md](auth.md). A Supabase development project is in use. The live model has been used only in a small [evaluation](ai-evaluation.md). Hosting is not set up yet.
 
 ## The evidence ledger
 

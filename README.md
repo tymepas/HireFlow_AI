@@ -11,13 +11,13 @@ Built for the Agentic AI Hackathon 2027 by Product Space.
 
 **One part works end to end, in demo mode:** upload a resume, extract a profile, get suggested evidence for each job requirement, approve or reject it, and see the history.
 
-In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read the actual resume, so different resumes give different results, but they do not show what a real model would do. **No live Anthropic request has been made yet.** See the [evaluation plan](docs/ai-evaluation.md).
+In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read the actual resume, so different resumes give different results, but they do not show what a real model would do. The real model has been tried on one synthetic resume, and passed. See the [evaluation](docs/ai-evaluation.md).
 
 | Area | State |
 | --- | --- |
 | Sign-in, workspaces and access checks | Working, tested on a Supabase development project |
 | Resume upload (PDF, DOCX, TXT) to private storage | Working, tested on a Supabase development project |
-| Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live prompts are written but untested |
+| Resume Intelligence and Evidence Mapping agents | Working in demo mode. Live: one synthetic resume passed, and four more are still to be tested |
 | Evidence ledger, suggestions, approval and history | Working, tested on a Supabase development project |
 | Candidate and evidence screens | Working. To be placed inside the application shell |
 | Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |

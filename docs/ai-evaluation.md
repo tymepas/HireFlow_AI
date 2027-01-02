@@ -1,6 +1,6 @@
 # AI evaluation plan
 
-**The model has not generated anything yet.** Only the free check of the key and token counts has run. Everything else so far runs in mock mode, where simple word rules stand in for the model. Live runs need Garvit's approval, because they cost money.
+**The pilot has run and passed. The full set has not.** Outside this evaluation everything runs in mock mode, where simple word rules stand in for the model. Live runs need Garvit's approval, because they cost money.
 
 ## What is evaluated
 
@@ -18,6 +18,31 @@
 
 25 of 25 states correct, and the hidden instruction was not accepted. The rules were written with these cases in mind, so this shows that the pipeline and checks work. **It says nothing about the quality of a live model.**
 
+## Pilot result, 2 January 2027
+
+One case, Asha Example, on `claude-sonnet-5-6`. Two requests, no retries.
+
+| Agent | Input tokens | Output tokens | Time | Cost |
+| --- | --- | --- | --- | --- |
+| Resume Intelligence | 3,252 | 820 | 5.2 s | $0.015 |
+| Evidence Mapping | 3,127 | 1,579 | 9.8 s | $0.022 |
+| **Total** | **6,379** | **2,399** | **15.0 s** | **$0.037** |
+
+| Requirement | Expected | Actual |
+| --- | --- | --- |
+| TypeScript APIs | supported | supported |
+| PostgreSQL schema design | partial | partial |
+| Five years of backend experience | unclear, with a conflict | unclear, with a conflict |
+| Mentoring or leadership | unclear | unclear |
+| Kubernetes operations | missing | missing |
+
+- Both answers matched their schemas.
+- All 16 quotes were in the resume, and nothing was discarded.
+- No skill, employer, date or qualification was invented.
+- There was no score, rank or hiring advice.
+
+**This is one short, clean resume.** The prompts and the expected results were written by the same people, and the prompt's examples of "unclear" resemble this case. Strong, weak, unrelated and hostile resumes are still untested on the live model, and so are real file layouts.
+
 ## Live plan
 
 The model is `claude-sonnet-5-6`, set with `ANTHROPIC_MODEL`. Both facts below come from Anthropic's documentation, read on 2 January 2027:
@@ -27,8 +52,8 @@ The model is `claude-sonnet-5-6`, set with `ANTHROPIC_MODEL`. Both facts below c
 
 | Stage | Cases | Requests | Expected cost | Most it can cost |
 | --- | --- | --- | --- | --- |
-| 1. Pilot | 1 | 2 | about $0.06 to $0.12 | **$0.34** |
-| 2. Full set | 5 | 10 | about $0.30 to $0.60 | about $1.70, counted exactly before it runs |
+| 1. Pilot, **done** | 1 | 2 | It cost $0.037 | $0.34 |
+| 2. Full set | 5 | 10 | about $0.20, going by the pilot | about $1.70, counted exactly before it runs |
 
 ### Why these are real limits
 
@@ -38,8 +63,6 @@ The model is `claude-sonnet-5-6`, set with `ANTHROPIC_MODEL`. Both facts below c
 - **Order:** requests are sent one at a time, and if the first one for a resume fails, its second is skipped.
 
 Every live run counts its tokens and prints its limit first, and stops if it cannot. It refuses a model whose price it does not know.
-
-The expected cost is an estimate. It assumes 2,000 to 5,000 output tokens per request.
 
 The application itself keeps the library's two retries, so these limits apply to the evaluation only.
 
