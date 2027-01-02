@@ -26,6 +26,7 @@ His review of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same da
 | Finding | Why it matters |
 | --- | --- |
 | Partial uploads | If the server fails on one file, the request returns a 500 although earlier files were saved. Uploading them again is safe, and reports `DUPLICATE` |
+| PDF pages without readable content | A page whose content is missing or cannot be decoded may be accepted as an empty page, without a warning. A scanned page also gives no text. A PDF is refused as a scan only when no page has any text, so a mixed file can lose pages unnoticed |
 | Repeated quotes | A quote that appears twice is always located at its first position, so the page or section can be the wrong one |
 | Very short quotes | Two characters are enough for a quote to count as found |
 | Unused files in storage | If removing a file fails, its path is logged but nothing tries again |
