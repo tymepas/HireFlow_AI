@@ -2,7 +2,13 @@ import { z } from "zod";
 import { AuditEntityTypeSchema, AuditEventSchema } from "../schemas/audit.js";
 import { CurrentUserSchema } from "../schemas/auth.js";
 import { CandidateSchema } from "../schemas/candidate.js";
-import { boundedText, IdSchema, pageOf, PaginationQuerySchema } from "../schemas/common.js";
+import {
+  boundedText,
+  IdSchema,
+  pageOf,
+  PaginationQuerySchema,
+  TimestampSchema,
+} from "../schemas/common.js";
 import {
   EvidenceDraftSchema,
   EvidenceItemSchema,
@@ -135,10 +141,21 @@ export const CreateInterviewRequestSchema = z.strictObject({
 });
 export type CreateInterviewRequest = z.infer<typeof CreateInterviewRequestSchema>;
 
+const interviewNames = { candidateName: z.string(), jobTitle: z.string() };
+
+/** A session in a list, with the names a person needs to recognize it. */
+export const InterviewListItemSchema = InterviewSessionSchema.extend(interviewNames);
+export type InterviewListItem = z.infer<typeof InterviewListItemSchema>;
+
 export const InterviewDetailSchema = z.object({
   session: InterviewSessionSchema,
+  ...interviewNames,
   questions: z.array(InterviewQuestionSchema),
   notes: z.array(InterviewNoteSchema),
+  /** Newest first. Each report keeps the evidence as it was when it was made. */
+  reports: z.array(
+    z.object({ id: IdSchema, ledgerVersion: z.number().int(), createdAt: TimestampSchema }),
+  ),
 });
 export type InterviewDetail = z.infer<typeof InterviewDetailSchema>;
 
@@ -172,7 +189,21 @@ export const MapEvidenceResponseSchema = z.object({
 });
 export type MapEvidenceResponse = z.infer<typeof MapEvidenceResponseSchema>;
 
-export const QuestionListSchema = z.object({ questions: z.array(InterviewQuestionSchema) });
+/** Suggestions from interview notes. The ledger does not change. */
+export const NoteEvidenceResponseSchema = z.object({
+  /** Every open proposal that quotes one of the selected notes. */
+  ...ProposalListSchema.shape,
+  /** Suggestions dropped because a quoted passage was not in the sources. */
+  discarded: z.number().int().min(0),
+});
+export type NoteEvidenceResponse = z.infer<typeof NoteEvidenceResponseSchema>;
+
+/** Only the questions that this request added. */
+export const QuestionListSchema = z.object({
+  questions: z.array(InterviewQuestionSchema),
+  /** Questions dropped because they broke a rule, such as asking about private life. */
+  discarded: z.number().int().min(0),
+});
 export type QuestionList = z.infer<typeof QuestionListSchema>;
 
 export const CandidateQueryRequestSchema = z.strictObject({
@@ -529,26 +560,41 @@ export const endpoints = {
     errors: ["NOT_FOUND", "PROPOSAL_ALREADY_REVIEWED"],
   }),
 
+  listInterviews: defineEndpoint({
+    ...none,
+    ...implemented,
+    method: "GET",
+    path: "/interviews",
+    summary: "List interview sessions, newest first",
+    owner: "garvit",
+    successStatus: 200,
+    query: PaginationQuerySchema.extend({
+      candidateId: IdSchema.optional(),
+      jobId: IdSchema.optional(),
+    }),
+    response: pageOf(InterviewListItemSchema),
+    errors: [],
+  }),
   createInterview: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/interviews",
-    summary: "Create an interview session for a candidate and job",
-    owner: "abhijit",
+    summary: "Create an interview session. CONFLICT until the job is READY",
+    owner: "garvit",
     successStatus: 201,
     requestType: "json",
     body: CreateInterviewRequestSchema,
     response: InterviewSessionSchema,
-    errors: ["NOT_FOUND"],
+    errors: ["NOT_FOUND", "CONFLICT"],
   }),
   getInterview: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/interviews/:sessionId",
     summary: "Get a session with its questions and notes",
-    owner: "abhijit",
+    owner: "garvit",
     successStatus: 200,
     params: sessionParams,
     response: InterviewDetailSchema,
@@ -556,25 +602,25 @@ export const endpoints = {
   }),
   generateQuestions: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/interviews/:sessionId/questions",
-    summary: "Generate initial questions from gaps in the ledger",
-    owner: "abhijit",
+    summary: "Generate initial questions from gaps. CONFLICT when every gap has one",
+    owner: "garvit",
     successStatus: 201,
     requestType: "json",
     params: sessionParams,
     body: GenerateQuestionsRequestSchema,
     response: QuestionListSchema,
-    errors: AI_ERRORS,
+    errors: [...AI_ERRORS, "CONFLICT"],
   }),
   addNote: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/interviews/:sessionId/notes",
     summary: "Add an immutable interview note",
-    owner: "abhijit",
+    owner: "garvit",
     successStatus: 201,
     requestType: "json",
     params: sessionParams,
@@ -584,25 +630,25 @@ export const endpoints = {
   }),
   proposeEvidenceFromNotes: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/interviews/:sessionId/evidence-proposals",
     summary: "Propose evidence changes from notes. The ledger does not change",
-    owner: "shared",
+    owner: "garvit",
     successStatus: 201,
     requestType: "json",
     params: sessionParams,
     body: NoteSelectionRequestSchema,
-    response: ProposalListSchema,
-    errors: AI_ERRORS,
+    response: NoteEvidenceResponseSchema,
+    errors: [...AI_ERRORS, "CONFLICT"],
   }),
   generateFollowUps: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/interviews/:sessionId/follow-ups",
     summary: "Generate follow-up questions from notes and the ledger",
-    owner: "abhijit",
+    owner: "garvit",
     successStatus: 201,
     requestType: "json",
     params: sessionParams,
@@ -613,23 +659,23 @@ export const endpoints = {
 
   createReport: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "POST",
     path: "/interviews/:sessionId/reports",
-    summary: "Generate a report from the current ledger version",
-    owner: "abhijit",
+    summary: "Save a report of the approved evidence. No model is used",
+    owner: "garvit",
     successStatus: 201,
     params: sessionParams,
     response: EvaluationReportSchema,
-    errors: AI_ERRORS,
+    errors: ["NOT_FOUND"],
   }),
   getReport: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/reports/:reportId",
     summary: "Get a saved report",
-    owner: "abhijit",
+    owner: "garvit",
     successStatus: 200,
     params: z.object({ reportId: IdSchema }),
     response: EvaluationReportSchema,
@@ -651,11 +697,11 @@ export const endpoints = {
   }),
   listAuditEvents: defineEndpoint({
     ...none,
-    ...proposed,
+    ...implemented,
     method: "GET",
     path: "/audit-events",
     summary: "List audit events, newest first",
-    owner: "abhijit",
+    owner: "garvit",
     successStatus: 200,
     query: PaginationQuerySchema.extend({
       entityType: AuditEntityTypeSchema.optional(),

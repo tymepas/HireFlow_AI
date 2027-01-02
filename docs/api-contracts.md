@@ -2,7 +2,7 @@
 
 The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoints.ts). It defines every path, schema, status code and owner, and both apps import it. This page is a summary.
 
-**Seventeen of 30 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
+**27 of 31 endpoints are implemented.** The rest are proposed: they return `501 NOT_IMPLEMENTED` until their owner builds them.
 
 ## Conventions
 
@@ -38,16 +38,17 @@ The source of truth is [`endpoints.ts`](../packages/shared/src/contracts/endpoin
 | `getEvidenceProposal` | `GET /evidence-proposals/:proposalId` | Get one proposal with its source passages | 200 | Garvit | **Yes** |
 | `approveEvidenceProposal` | `POST /evidence-proposals/:proposalId/approve` | Apply a proposal to the ledger and record the revision, atomically | 200 | Garvit | **Yes** |
 | `rejectEvidenceProposal` | `POST /evidence-proposals/:proposalId/reject` | Reject a proposal and leave the ledger unchanged. Works on stale proposals | 200 | Garvit | **Yes** |
-| `createInterview` | `POST /interviews` | Create an interview session for a candidate and job | 201 | Abhijit | No |
-| `getInterview` | `GET /interviews/:sessionId` | Get a session with its questions and notes | 200 | Abhijit | No |
-| `generateQuestions` | `POST /interviews/:sessionId/questions` | Generate initial questions from gaps in the ledger | 201 | Abhijit | No |
-| `addNote` | `POST /interviews/:sessionId/notes` | Add an immutable interview note | 201 | Abhijit | No |
-| `proposeEvidenceFromNotes` | `POST /interviews/:sessionId/evidence-proposals` | Propose evidence changes from notes. The ledger does not change | 201 | Shared | No |
-| `generateFollowUps` | `POST /interviews/:sessionId/follow-ups` | Generate follow-up questions from notes and the ledger | 201 | Abhijit | No |
-| `createReport` | `POST /interviews/:sessionId/reports` | Generate a report from the current ledger version | 201 | Abhijit | No |
-| `getReport` | `GET /reports/:reportId` | Get a saved report | 200 | Abhijit | No |
+| `listInterviews` | `GET /interviews` | List interview sessions, newest first, filtered by candidate or job | 200 | Garvit | **Yes** |
+| `createInterview` | `POST /interviews` | Create an interview session. CONFLICT until the job is READY | 201 | Garvit | **Yes** |
+| `getInterview` | `GET /interviews/:sessionId` | Get a session with its questions, notes and reports | 200 | Garvit | **Yes** |
+| `generateQuestions` | `POST /interviews/:sessionId/questions` | Generate initial questions from gaps. CONFLICT when every gap has one | 201 | Garvit | **Yes** |
+| `addNote` | `POST /interviews/:sessionId/notes` | Add an immutable interview note | 201 | Garvit | **Yes** |
+| `proposeEvidenceFromNotes` | `POST /interviews/:sessionId/evidence-proposals` | Propose evidence changes from notes. The ledger does not change | 201 | Garvit | **Yes** |
+| `generateFollowUps` | `POST /interviews/:sessionId/follow-ups` | Generate follow-up questions from notes and the ledger | 201 | Garvit | **Yes** |
+| `createReport` | `POST /interviews/:sessionId/reports` | Save a report of the approved evidence. No model is used | 201 | Garvit | **Yes** |
+| `getReport` | `GET /reports/:reportId` | Get a saved report | 200 | Garvit | **Yes** |
 | `queryCandidates` | `POST /candidate-queries` | Answer a question about the candidate pool with cited sources | 200 | Garvit | **Yes** |
-| `listAuditEvents` | `GET /audit-events` | List audit events, newest first | 200 | Abhijit | No |
+| `listAuditEvents` | `GET /audit-events` | List audit events, newest first | 200 | Garvit | **Yes** |
 
 ## Errors
 

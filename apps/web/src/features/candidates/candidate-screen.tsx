@@ -4,6 +4,7 @@ import { endpoints } from "@hireflow/shared";
 import Link from "next/link";
 import { useCallback, useId, useState } from "react";
 import { LoadError, LoadingNote } from "@/components/load-state";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/features/auth";
 import { EvidenceLedger } from "@/features/evidence/evidence-ledger";
 import { useApiData } from "@/lib/use-api-data";
@@ -87,6 +88,11 @@ export function CandidateScreen({
                 </p>
               )}
               <EvidenceLedger jobId={job.jobId} candidateId={candidateId} />
+              <Button asChild variant="outline">
+                <Link href={`/interviews?job=${job.jobId}&candidate=${candidateId}`}>
+                  Prepare an interview
+                </Link>
+              </Button>
             </div>
           )}
           {candidate.profile && <CandidateProfile profile={candidate.profile} />}

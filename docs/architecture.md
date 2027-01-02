@@ -135,7 +135,7 @@ The response has no place for a score or a recommendation either, and matches ar
 | JD Analyzer | Job description | Requirements with source excerpts | Abhijit |
 | Resume Intelligence | Resume text | Structured profile with passages | Garvit |
 | Evidence Mapping | Requirements, resumes, notes, current ledger | Evidence drafts, which become proposals | Garvit |
-| Interview Intelligence | Requirements, current ledger, notes | Initial or follow-up questions | Abhijit |
+| Interview Intelligence | Requirements, approved ledger, resumes, notes | Initial or follow-up questions | Garvit |
 
 Each agent is one model call with a strict Zod output schema. TypeScript controls the order of steps. There is no agent framework.
 

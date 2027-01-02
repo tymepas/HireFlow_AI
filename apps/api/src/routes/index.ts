@@ -2,13 +2,16 @@ import { endpoints, type EndpointContract } from "@hireflow/shared";
 import { Router } from "express";
 import type { Logger } from "pino";
 import type { Env } from "../schemas/env.js";
+import { listAuditEvents } from "../services/audit.service.js";
 import { queryCandidates } from "../services/candidate-query.service.js";
 import * as candidates from "../services/candidate.service.js";
 import { getCurrentUser } from "../services/current-user.service.js";
 import * as evidence from "../services/evidence-mapping.service.js";
 import * as review from "../services/evidence-review.service.js";
 import { getHealth } from "../services/health.service.js";
+import * as interviews from "../services/interview.service.js";
 import * as jobs from "../services/job.service.js";
+import { createReport, getReport } from "../services/report.service.js";
 import { processCandidate } from "../services/resume-processing.service.js";
 import { uploadResumes } from "../services/resume-upload.service.js";
 import { AppError } from "../utils/errors.js";
@@ -74,6 +77,57 @@ export function createApiRouter(env: Env, logger: Logger, backend?: Backend): Ro
     );
     mount(endpoints.getEvidenceHistory, ({ workspaceId, params }) =>
       evidence.getEvidenceHistory(prisma, workspaceId, params.evidenceItemId),
+    );
+
+    mount(endpoints.listInterviews, ({ workspaceId, query }) =>
+      interviews.listInterviews(prisma, workspaceId, query),
+    );
+    mount(endpoints.createInterview, ({ workspaceId, user, requestId, body }) =>
+      interviews.createInterview(prisma, { workspaceId, userId: user.id, requestId }, body),
+    );
+    mount(endpoints.getInterview, ({ workspaceId, params }) =>
+      interviews.getInterview(prisma, workspaceId, params.sessionId),
+    );
+    mount(endpoints.generateQuestions, ({ workspaceId, user, requestId, params, body }) =>
+      interviews.generateQuestions(
+        backend,
+        { workspaceId, userId: user.id, requestId },
+        params.sessionId,
+        body.count,
+      ),
+    );
+    mount(endpoints.addNote, ({ workspaceId, user, requestId, params, body }) =>
+      interviews.addNote(
+        prisma,
+        { workspaceId, userId: user.id, requestId },
+        params.sessionId,
+        body,
+      ),
+    );
+    mount(endpoints.proposeEvidenceFromNotes, ({ workspaceId, user, requestId, params, body }) =>
+      interviews.proposeEvidence(
+        backend,
+        { workspaceId, userId: user.id, requestId },
+        params.sessionId,
+        body.noteIds,
+      ),
+    );
+    mount(endpoints.generateFollowUps, ({ workspaceId, user, requestId, params, body }) =>
+      interviews.generateFollowUps(
+        backend,
+        { workspaceId, userId: user.id, requestId },
+        params.sessionId,
+        body.noteIds,
+      ),
+    );
+    mount(endpoints.createReport, ({ workspaceId, user, requestId, params }) =>
+      createReport(prisma, { workspaceId, userId: user.id, requestId }, params.sessionId),
+    );
+    mount(endpoints.getReport, ({ workspaceId, params }) =>
+      getReport(prisma, workspaceId, params.reportId),
+    );
+    mount(endpoints.listAuditEvents, ({ workspaceId, query }) =>
+      listAuditEvents(prisma, workspaceId, query),
     );
 
     mount(endpoints.queryCandidates, ({ workspaceId, user, requestId, body }) =>

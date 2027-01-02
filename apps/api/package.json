@@ -22,7 +22,8 @@
     "demo:resumes": "tsx --env-file-if-exists=../../.env scripts/demo-resumes.ts",
     "ai:evaluate": "tsx --env-file-if-exists=../../.env scripts/evaluate-agents.ts",
     "supabase:verify-resumes": "tsx --env-file-if-exists=../../.env scripts/verify-resumes.ts",
-    "supabase:verify-queries": "tsx --env-file-if-exists=../../.env scripts/verify-queries.ts"
+    "supabase:verify-queries": "tsx --env-file-if-exists=../../.env scripts/verify-queries.ts",
+    "supabase:verify-interviews": "tsx --env-file-if-exists=../../.env scripts/verify-interviews.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
