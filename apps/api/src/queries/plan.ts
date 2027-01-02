@@ -1,5 +1,6 @@
 import { boundedText, EvidenceStateSchema } from "@hireflow/shared";
 import { z } from "zod";
+import { refusalFor } from "./guard.js";
 import { termsOf } from "./terms.js";
 import { unsupportedWords } from "./vocabulary.js";
 
@@ -51,6 +52,8 @@ export function isFaithful(
     const terms = termsOf(topic);
     return (
       terms.length > 0 &&
+      // "Indian" alone is not what "Indian GST filing" asked for.
+      refusalFor(topic) === null &&
       unsupportedWords(topic, vocabulary).length === 0 &&
       terms.every((term) => asked.has(term))
     );
