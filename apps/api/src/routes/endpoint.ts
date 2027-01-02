@@ -7,8 +7,11 @@ import {
 import type { Request, Router } from "express";
 import type { z } from "zod";
 import type { PrismaClient } from "../generated/prisma/client.js";
+import { readUploadedFiles, type UploadedFile } from "../middleware/upload.js";
 import { parseRequest, type ValidatedInput } from "../middleware/validate.js";
+import type { Orchestrator } from "../orchestration/orchestrator.js";
 import { isWorkspaceMember } from "../repositories/workspace.repository.js";
+import type { DocumentStorage } from "../services/document-storage.service.js";
 import type { TokenVerifier } from "../services/token-verifier.js";
 import { AppError } from "../utils/errors.js";
 
@@ -16,6 +19,8 @@ import { AppError } from "../utils/errors.js";
 export interface Backend {
   prisma: PrismaClient;
   verifyToken: TokenVerifier;
+  storage: DocumentStorage;
+  orchestrator: Orchestrator;
 }
 
 type Access = EndpointContract["access"];
@@ -27,6 +32,8 @@ export interface EndpointContext<C extends EndpointContract> extends ValidatedIn
   user: C["access"] extends "public" ? undefined : AuthUser;
   /** The user is a member of this workspace. Scope every query to it. */
   workspaceId: C["access"] extends "workspace" ? string : undefined;
+  /** Empty unless the contract is multipart. */
+  files: UploadedFile[];
 }
 
 type Result<C extends EndpointContract> = C["response"] extends z.ZodType
@@ -75,9 +82,12 @@ export function mountEndpoint<const C extends EndpointContract>(
   router[method](contract.path, async (req, res) => {
     const access = await authorize(req, contract.access, backend);
     const input = parseRequest(contract, req);
+    // Only after the access check, so strangers cannot make the server read files.
+    const files = contract.requestType === "multipart" ? await readUploadedFiles(req) : [];
     const result = await handler({
       ...input,
       ...access,
+      files,
       requestId: res.locals.requestId,
     } as EndpointContext<C>);
 

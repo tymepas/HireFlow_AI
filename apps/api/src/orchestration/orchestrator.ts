@@ -37,6 +37,7 @@ export class Orchestrator {
       const result = await this.provider.generateStructured<z.output<O>>({
         agent: agent.name,
         ...prompt,
+        input: parsedInput,
         schema: agent.output as z.ZodType<z.output<O>>,
       });
       this.logger.info(

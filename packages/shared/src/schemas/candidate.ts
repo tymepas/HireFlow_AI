@@ -14,6 +14,7 @@ const sources = z.array(SourcePassageSchema).min(1);
 /** Structured resume content. Every entry carries the text it came from. */
 export const CandidateProfileSchema = z.strictObject({
   headline: boundedText(300).nullable(),
+  summary: z.strictObject({ text: boundedText(2_000), sources }).nullable(),
   skills: z.array(z.strictObject({ name: boundedText(120), sources })),
   experience: z.array(
     z.strictObject({
@@ -25,6 +26,9 @@ export const CandidateProfileSchema = z.strictObject({
       summary: boundedText(4_000).nullable(),
       sources,
     }),
+  ),
+  projects: z.array(
+    z.strictObject({ name: boundedText(200), summary: boundedText(2_000).nullable(), sources }),
   ),
   education: z.array(
     z.strictObject({

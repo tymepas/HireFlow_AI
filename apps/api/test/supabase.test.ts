@@ -4,12 +4,11 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTokenVerifier } from "../src/services/token-verifier.js";
 import { runReviewCheck } from "../scripts/review-check.js";
 import { connectionConfig } from "../src/repositories/prisma.js";
 import { createDocumentStorage, documentPath } from "../src/services/document-storage.service.js";
 import { projectRefFromDatabaseUrl, projectRefFromUrl } from "../src/utils/supabase-project.js";
-import { testApp } from "./helpers.js";
+import { testApp, testBackend } from "./helpers.js";
 import { seedFixtures, startTestDatabase, type TestDatabase } from "./support/database.js";
 import { startFakeSupabase, type FakeSupabase } from "./support/fake-supabase.js";
 import { testUsers } from "./support/users.js";
@@ -118,7 +117,7 @@ describe("with the local stand-in", () => {
     await seedFixtures(database.prisma);
     const { app } = testApp({
       env: { DATABASE_URL: database.databaseUrl },
-      backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
+      backend: testBackend(database.prisma, supabase.url),
     });
     const { server, port } = await new Promise<{ server: Server; port: number }>((resolve) => {
       const listening = app.listen(0, () =>

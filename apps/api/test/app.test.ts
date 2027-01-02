@@ -12,7 +12,7 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { parseRequest } from "../src/middleware/validate.js";
-import { testApp } from "./helpers.js";
+import { testApp, testBackend } from "./helpers.js";
 
 const ORIGIN = "http://localhost:3000";
 
@@ -65,8 +65,11 @@ describe("proposed endpoints", () => {
   );
   // Real sign-in and membership checks are covered in auth.test.ts.
   const backend = {
+    ...testBackend(
+      { workspaceMember: { count: async () => 1 } } as unknown as PrismaClient,
+      "http://localhost:1",
+    ),
     verifyToken: async () => currentUserFixture.user,
-    prisma: { workspaceMember: { count: async () => 1 } } as unknown as PrismaClient,
   };
 
   it.each(proposed)("%s answers 501", async (_name, contract) => {

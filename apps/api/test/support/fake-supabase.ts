@@ -23,7 +23,7 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
   const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256", use: "sig" };
   const refreshTokens = new Map<string, FakeUser>();
   const files = new Map<string, { bytes: Buffer; type: string }>();
-  const state = { keysAvailable: true, bucketPublic: false };
+  const state = { keysAvailable: true, bucketPublic: false, storageAvailable: true };
   let url = "";
 
   const signToken = (claims: JWTPayload = {}, { expiresIn = "1h", key = privateKey } = {}) =>
@@ -95,6 +95,10 @@ export async function startFakeSupabase(users: FakeUser[], port = 0) {
   const raw = express.raw({ type: () => true, limit: "6mb" });
   app.post("/storage/v1/object/documents/*path", raw, (req, res) => {
     const key = [req.params.path].flat().join("/");
+    if (!state.storageAvailable) {
+      res.status(500).json({ statusCode: "500", error: "Internal", message: "Unavailable" });
+      return;
+    }
     if (files.has(key)) {
       res.status(400).json({ statusCode: "409", error: "Duplicate", message: "Already exists" });
       return;

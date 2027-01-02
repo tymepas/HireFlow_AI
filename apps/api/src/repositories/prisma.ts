@@ -34,4 +34,6 @@ export const createPrismaClient = (
       max: maxConnections,
       connectionTimeoutMillis: 10_000,
     }),
+    // The defaults (2 and 5 seconds) are tight for a distant database.
+    transactionOptions: { maxWait: 10_000, timeout: 20_000 },
   });

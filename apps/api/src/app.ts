@@ -24,7 +24,7 @@ export function createApp({
   env,
   logger,
   backend,
-  router = createApiRouter(env, backend),
+  router = createApiRouter(env, logger, backend),
 }: AppDependencies): Express {
   const app = express();
   app.disable("x-powered-by");

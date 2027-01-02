@@ -33,7 +33,7 @@ export default function DashboardPage() {
 }
 ```
 
-It can also go in a layout, around the whole application shell.
+It can also go in a layout, around the whole application shell. Server-rendered pages cannot pass it a function, so they use `<RequireWorkspace>` from the same place.
 
 **Call the API.** `api` adds the token and workspace, and validates the response:
 

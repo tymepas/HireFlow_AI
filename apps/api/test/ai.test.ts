@@ -1,12 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { requirementFixtures, resumeText } from "@hireflow/shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { agentContracts, evidenceMappingAgent, jdAnalyzerAgent } from "../src/agents/contracts.js";
 import { AnthropicProvider, type MessagesClient } from "../src/ai/anthropic.provider.js";
 import { createAiProvider } from "../src/ai/index.js";
 import { MockProvider } from "../src/ai/mock.provider.js";
-import { AGENT_NAMES, type AiProvider } from "../src/ai/provider.js";
+import { AGENT_NAMES, type AgentName, type AiProvider } from "../src/ai/provider.js";
 import { createLogger } from "../src/config/logger.js";
 import { Orchestrator } from "../src/orchestration/orchestrator.js";
 import { UNTRUSTED_CONTENT_RULES, wrapUntrusted } from "../src/prompts/untrusted.js";
@@ -31,10 +32,25 @@ describe("provider selection", () => {
   });
 });
 
+const requirementId = "00000003-0000-4000-8000-000000000001";
+const source = { id: "00000005-0000-4000-8000-000000000001", text: resumeText };
+const mockInputs: Record<AgentName, unknown> = {
+  "jd-analyzer": {},
+  "interview-intelligence": {},
+  "resume-intelligence": { document: source },
+  "evidence-mapping": {
+    requirements: requirementFixtures,
+    documents: [source],
+    notes: [],
+    currentEvidence: [],
+  },
+};
+
 describe("agent contracts", () => {
-  it("cover the four agents and none is implemented yet", () => {
+  it("cover the four agents, and say which ones have a prompt", () => {
     expect(agentContracts.map((agent) => agent.name)).toEqual([...AGENT_NAMES]);
-    expect(agentContracts.every((agent) => agent.buildPrompt === null)).toBe(true);
+    const ready = agentContracts.filter((agent) => agent.buildPrompt !== null);
+    expect(ready.map((agent) => agent.name)).toEqual(["resume-intelligence", "evidence-mapping"]);
   });
 
   it.each(agentContracts.map((agent) => [agent.name, agent] as const))(
@@ -44,6 +60,7 @@ describe("agent contracts", () => {
         agent: agent.name,
         system: "",
         prompt: "",
+        input: mockInputs[agent.name],
         schema: agent.output,
       });
       expect(result.meta.mode).toBe("mock");
@@ -51,9 +68,9 @@ describe("agent contracts", () => {
     },
   );
 
-  it("rejects an evidence draft that claims support without a source", () => {
+  it("rejects a suggestion that claims support without a source", () => {
     const draft = {
-      requirementId: jobInput.jobId,
+      requirementId,
       state: "unclear",
       summary: "Claimed",
       hasConflict: false,
@@ -62,10 +79,10 @@ describe("agent contracts", () => {
       reason: "Test",
     };
     const parse = (change: object) =>
-      evidenceMappingAgent.output.safeParse({ drafts: [{ ...draft, ...change }] }).success;
+      evidenceMappingAgent.output.safeParse({ suggestions: [{ ...draft, ...change }] }).success;
     expect(parse({})).toBe(true);
     expect(parse({ state: "supported" })).toBe(false);
-    // A model cannot approve its own draft.
+    // A model cannot approve its own suggestion.
     expect(parse({ reviewStatus: "approved" })).toBe(false);
   });
 });
@@ -111,7 +128,7 @@ describe("orchestrator", () => {
 
 describe("AnthropicProvider with a fake client", () => {
   const schema = z.strictObject({ answer: z.string() });
-  const request = { agent: "jd-analyzer" as const, system: "s", prompt: "p", schema };
+  const request = { agent: "jd-analyzer" as const, system: "s", prompt: "p", input: {}, schema };
   const providerWith = (parse: ReturnType<typeof vi.fn>) =>
     new AnthropicProvider("configured-model", { messages: { parse } } as unknown as MessagesClient);
   const reply = (overrides: object) => ({

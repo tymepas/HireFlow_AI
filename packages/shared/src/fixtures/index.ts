@@ -184,7 +184,7 @@ const fromResume = (section: string, passage: string): SourcePassage => ({
   sourceType: "resume",
   sourceDocumentId: fixtureIds.resume,
   interviewNoteId: null,
-  page: 1,
+  page: null,
   section,
   passage,
 });
@@ -197,7 +197,13 @@ export const candidateFixture: Candidate = {
   phone: null,
   status: "READY",
   profile: {
-    headline: "Backend engineer with 6 years of professional experience.",
+    headline: null,
+    summary: {
+      text: "Backend engineer with 6 years of professional experience.",
+      sources: [
+        fromResume("Summary", "Backend engineer with 6 years of professional experience."),
+      ],
+    },
     skills: [
       {
         name: "TypeScript",
@@ -226,6 +232,7 @@ export const candidateFixture: Candidate = {
         sources: [fromResume("Experience", "Software Developer, Sample Logistics (Jun 2022 - Dec 2022)")],
       },
     ],
+    projects: [],
     education: [
       {
         qualification: "BSc Computer Science",
@@ -255,6 +262,7 @@ export const resumeDocumentFixture: SourceDocument = {
 export const candidateDetailFixture: CandidateDetail = {
   candidate: candidateFixture,
   documents: [resumeDocumentFixture],
+  jobs: [{ jobId: fixtureIds.job, title: jobFixture.title }],
 };
 
 type RequirementKey = keyof typeof fixtureIds.requirements;
@@ -380,6 +388,7 @@ export const resumeProposalFixtures: EvidenceChangeProposal[] = mappedKeys.map((
 export const mapEvidenceFixture: MapEvidenceResponse = {
   ledger: newLedgerFixture,
   proposals: resumeProposalFixtures,
+  discarded: 0,
 };
 
 /** After a recruiter approved all four resume proposals. Kubernetes is still missing. */

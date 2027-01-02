@@ -12,8 +12,7 @@ import {
 } from "@hireflow/shared/fixtures";
 import request from "supertest";
 import { afterAll, beforeEach, beforeAll, describe, expect, it } from "vitest";
-import { createTokenVerifier } from "../src/services/token-verifier.js";
-import { testApp } from "./helpers.js";
+import { testApp, testBackend } from "./helpers.js";
 import {
   proposalRow,
   seedFixtures,
@@ -34,7 +33,7 @@ beforeAll(async () => {
     startTestDatabase(),
   ]);
   ({ app } = testApp({
-    backend: { prisma: database.prisma, verifyToken: createTokenVerifier(supabase.url) },
+    backend: testBackend(database.prisma, supabase.url),
   }));
 }, 60_000);
 

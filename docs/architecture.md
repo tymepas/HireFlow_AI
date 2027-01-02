@@ -57,6 +57,31 @@ flowchart LR
 
 PostgreSQL enforces these rules too. A trigger rejects any ledger change that does not match an approved proposal, so a mistake in application code cannot bypass review.
 
+## From resume to evidence
+
+```mermaid
+flowchart TD
+  U[Upload] --> V{"Real PDF, DOCX or TXT<br/>with readable text?"}
+  V -->|no| E[Rejected with a reason]
+  V -->|yes| S["Private storage,<br/>candidate and empty ledger"]
+  S --> R[Resume Intelligence]
+  R --> G["Keep only entries whose<br/>quotes are in the resume"]
+  G --> P[Profile]
+  P --> M[Evidence Mapping]
+  M --> C{"Every quote in<br/>the resume?"}
+  C -->|no| X[Suggestion discarded]
+  C -->|yes| Q[Proposals for review]
+```
+
+Upload, reading and mapping are separate requests. A slow or failed model call never loses a file, and each step can be repeated safely:
+
+- A file that cannot be saved leaves nothing behind in storage or the database.
+- The same file is not added twice. Uploaded for another job, it reuses the candidate.
+- A failed or abandoned reading can be started again. Two at once cannot run.
+- Mapping again does not repeat a suggestion that is approved, waiting or rejected, unless the evidence has changed since.
+
+Quotes are never taken from the model. The API finds them in the stored text and saves the document's own words, with the page for a PDF, or the section and paragraph or line for other formats. A suggestion with any quote that cannot be found is discarded.
+
 ## AI design
 
 | Agent | Input | Output | Owner |
@@ -68,7 +93,7 @@ PostgreSQL enforces these rules too. A trigger rejects any ledger change that do
 
 Each agent is one model call with a strict Zod output schema. TypeScript controls the order of steps. There is no agent framework.
 
-All four are contracts with fixed mock output today. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, so mock output can always be labelled.
+Resume Intelligence and Evidence Mapping have prompts, and mocks that apply word rules to the real input. The other two are contracts with fixed mock output. In live mode the orchestrator refuses to run an agent whose prompt has not been written. Every result carries `meta.mode`, and the ledger says when suggestions come from the mock.
 
 `ANTHROPIC_MODEL` has no default. Pick a current model and check it with a small live test before relying on it. Models differ in which request options they accept.
 
@@ -76,8 +101,8 @@ All four are contracts with fixed mock output today. In live mode the orchestrat
 
 | Risk | Safeguard | State |
 | --- | --- | --- |
-| Instructions hidden in a resume | Untrusted text is wrapped in random tags, and the rules sit in the system prompt | Helper ready. Each agent must use it |
-| Invented evidence | `verifyPassages` checks each passage against the stored text. Foreign keys and a trigger reject unknown references | Ready. The evidence service must call it |
+| Instructions hidden in a resume | Untrusted text is wrapped in random tags, and the rules sit in the system prompt | Used by both resume agents. Text that addresses an AI tool is also refused as evidence. Not yet tested on a live model |
+| Invented evidence | Every quote is looked up in the stored text before it is saved. Foreign keys and a trigger reject unknown references | Working |
 | AI changing the ledger | Proposals, approval by a verified member and database triggers | Working |
 | Forged or stolen identity | Signature, issuer, audience and expiry checks on every token. The reviewer never comes from the request | Working. A stolen token works until it expires |
 | Hiring recommendations | Strict schemas reject score, rank and decision fields | Working |
@@ -86,13 +111,16 @@ All four are contracts with fixed mock output today. In live mode the orchestrat
 | Secrets in the browser or Git | Keys exist only in the API. The web build stops if a public variable holds a Supabase secret key. `.gitignore` covers environment files | Working |
 | Personal data in logs | Logs hold IDs, route patterns and status codes. Unexpected error messages are left out | Working |
 | Large or malformed requests | 256 KB JSON limit and contract validation | Working |
+| Harmful or misleading files | 5 MB limit, types checked by content, limits on pages, text and decompressed size, generated storage paths | Working. Files are not scanned for malware |
 
 ## Known limitations
 
 - Signing out does not cancel an access token that was already issued. It lasts up to an hour. Removing workspace membership works at once.
 - The database connection is encrypted, but the server's identity is checked only when `DATABASE_CA_CERT` is set.
 - There is no rate limiting. Add it before a public deployment in live mode, because each call costs money.
-- Passage checks cover the text, not the page or section.
-- Scanned PDFs without a text layer need OCR, which is not planned.
-- Deleting a candidate must also delete their files from storage. The database cascade does not do that, so the delete endpoint must call `remove` in `document-storage.service.ts`.
+- Scanned PDFs without a text layer are rejected. Reading them needs OCR, which is not planned.
+- Text from PDFs with columns or tables can come out in the wrong order, which makes quotes harder to match.
+- Reading a very complex file blocks the API until it finishes. The size and page limits keep this short.
+- If the API stops between storing a file and saving its record, the private file is left without an owner.
+- Deleting a candidate must also delete their files from storage. The database cascade does not do that, so always use the delete endpoint, never SQL.
 - The full text of the official problem statement is not in this repository. Only its title is, in the README.

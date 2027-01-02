@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { ReviewStatus } from "@hireflow/shared";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { AppError } from "../utils/errors.js";
+import { lockFor } from "./candidate.repository.js";
 
 export interface ProposalReview {
   workspaceId: string;
@@ -133,7 +135,87 @@ export const findProposals = (
     ...(cursor ? { cursor: { id: cursor, workspaceId }, skip: 1 } : {}),
   });
 
-export const findSourceReferences = (prisma: PrismaClient, workspaceId: string, ids: string[]) =>
+export const findSourceReferences = (
+  prisma: PrismaClient | Prisma.TransactionClient,
+  workspaceId: string,
+  ids: string[],
+) =>
   ids.length === 0
     ? Promise.resolve([])
     : prisma.sourceReference.findMany({ where: { workspaceId, id: { in: ids } } });
+
+export const findLedger = (
+  db: PrismaClient | Prisma.TransactionClient,
+  workspaceId: string,
+  jobId: string,
+  candidateId: string,
+) =>
+  db.evidenceLedger.findFirst({
+    where: { workspaceId, jobId, candidateId },
+    // The order of the job's requirements.
+    include: { items: { orderBy: { requirement: { position: "asc" } } } },
+  });
+export type LedgerWithItems = NonNullable<Awaited<ReturnType<typeof findLedger>>>;
+
+/**
+ * Creates the ledger for a candidate and job, and a "missing" item for every
+ * requirement that has none. Safe to repeat. Returns whether the ledger is new.
+ */
+export async function ensureLedger(
+  tx: Prisma.TransactionClient,
+  ids: { workspaceId: string; jobId: string; candidateId: string },
+  requirementIds: string[],
+): Promise<{ ledgerId: string; created: boolean }> {
+  const { workspaceId, jobId, candidateId } = ids;
+  await lockFor(tx, `ledger:${jobId}:${candidateId}`);
+  const existing = await findLedger(tx, workspaceId, jobId, candidateId);
+  const ledgerId = existing?.id ?? (await tx.evidenceLedger.create({ data: ids })).id;
+
+  const covered = new Set(existing?.items.map((item) => item.requirementId));
+  const items = requirementIds
+    .filter((requirementId) => !covered.has(requirementId))
+    .map((requirementId) => ({
+      id: randomUUID(),
+      workspaceId,
+      ledgerId,
+      candidateId,
+      requirementId,
+      summary: "No evidence has been approved for this requirement yet.",
+    }));
+  if (items.length > 0) {
+    await tx.evidenceItem.createMany({ data: items });
+    await tx.evidenceRevision.createMany({
+      data: items.map((item) => ({
+        workspaceId,
+        evidenceItemId: item.id,
+        revision: 1,
+        state: "missing",
+        summary: item.summary,
+        origin: "LEDGER_CREATED",
+        reason: "Ledger created",
+      })),
+    });
+  }
+  return { ledgerId, created: !existing };
+}
+
+export const findLedgerProposals = (
+  db: PrismaClient | Prisma.TransactionClient,
+  workspaceId: string,
+  ledgerId: string,
+  reviewStatuses: ReviewStatus[],
+) =>
+  db.evidenceChangeProposal.findMany({
+    where: { workspaceId, ledgerId, reviewStatus: { in: reviewStatuses } },
+    orderBy: [{ proposedAt: "asc" }, { id: "asc" }],
+  });
+
+export const findEvidenceHistory = (
+  prisma: PrismaClient,
+  workspaceId: string,
+  evidenceItemId: string,
+) =>
+  prisma.evidenceRevision.findMany({
+    where: { workspaceId, evidenceItemId },
+    orderBy: { revision: "asc" },
+  });

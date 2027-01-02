@@ -11,17 +11,21 @@ apps/api/src
   services/         Business rules. Calls agents and repositories
   repositories/     Database access. Every method takes a workspaceId
   middleware/       Request ID, logging, validation, errors
-  ai/               Provider interface, Anthropic and mock providers
+  ai/               Provider interface, Anthropic provider and mocks
+  documents/        File checks, text extraction and finding quotes
   agents/           Input and output contract for each agent
   prompts/          Shared prompt rules and untrusted-text wrapper
   orchestration/    Runs one agent with validation and logging
   schemas/          Schemas private to the API, such as the environment
 apps/api/prisma     Schema and migrations
-apps/api/scripts    Supabase check and workspace access
+apps/api/scripts    Supabase checks, workspace access, demo data and AI evaluation
+apps/api/evaluation Synthetic resumes with expected results
 apps/web/src
   app/              Pages
   components/       Shared components. components/ui holds shadcn/ui
   features/auth/    Sign-in, session and page protection. Import from its index
+  features/candidates/  Upload, candidate list and profile
+  features/evidence/    Ledger, suggestions, sources and history
   lib/api-client.ts Typed client built on the shared contracts
   styles/tokens.css Design tokens. Abhijit owns this file
 packages/shared/src
@@ -87,6 +91,16 @@ If step 2 finds a newer revision, everything rolls back and the proposal stays o
 
 Both take a `reviewerId`. The routes pass the verified user's ID, and the request has no field for it.
 
+## Putting the candidate screens in the application shell
+
+After both branches are merged:
+
+1. Keep this version of `app/(app)/candidates/page.tsx`. It replaces the placeholder.
+2. Once `(app)/layout.tsx` uses `RequireAuth`, change `RequireWorkspace` to return only a `<div className="max-w-5xl space-y-6">`, or remove it from the two pages.
+3. The `evidence-*`, `source-highlight`, `warning-foreground` and `font-serif` styles come from the final design tokens. Without them the states still have text labels.
+
+This was tried in a temporary merge with pull request 2, and the browser tests passed inside the shell.
+
 ## Changing the database
 
 1. Edit `prisma/schema.prisma`, and the matching enum in `packages/shared` if there is one.
@@ -122,7 +136,8 @@ Until the endpoint exists, build the UI with fixtures such as `jobDetailFixture`
 1. Replace `buildPrompt: null` in `agents/contracts.ts` with a function that returns `system` and `prompt`.
 2. Put `UNTRUSTED_CONTENT_RULES` in the system prompt, and pass resume, job description and note text through `wrapUntrusted`.
 3. Call `orchestrator.run(agent, input, { requestId })` from a service.
-4. For evidence, run `verifyPassages` and save only what passes, as proposals.
+4. Ask the model for quotes, never for IDs, pages or sections. Look each one up with `groundInResume` or `findPassage`, and save only what is found.
+5. Add a mock in `ai/mock` that depends on the input, and a case in `evaluation/cases.ts`.
 
 ## Main choices
 
@@ -132,4 +147,6 @@ Until the endpoint exists, build the UI with fixtures such as `jobDetailFixture`
 | Prisma 7.10, not 8 | The Prisma 8 command-line tool has no matching `@prisma/client` release |
 | ESLint 10 without `eslint-config-next` | That package needs plugins that do not support ESLint 10, and ESLint 9 is no longer supported. The Next.js and React Hooks rules are enabled directly. Accessibility lint rules are not |
 | `overrides` for `effect` and `mysql2` | Patched versions of packages used by the Prisma command-line tool. Remove them when Prisma updates |
+| `unpdf` and `mammoth` for text | PDF text by page, and Word text by paragraph, without native dependencies. Word files are unpacked with size limits first |
+| `busboy` for uploads | One file over the limit does not fail the others |
 | PGlite in tests | Real PostgreSQL behaviour without Docker or a shared database |
