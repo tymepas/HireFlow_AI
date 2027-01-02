@@ -117,23 +117,48 @@ export interface ProposalFilter {
   reviewStatus?: ReviewStatus | undefined;
 }
 
-/** Newest first. An unknown cursor, or one from another workspace, gives an empty page. */
-export const findProposals = (
+/**
+ * Newest first, using keyset pagination on `(proposedAt, id)`.
+ *
+ * The cursor is resolved within the workspace independently of any filter so
+ * that approving or rejecting the cursor proposal between pages never causes a
+ * row to be skipped or duplicated.
+ */
+export async function findProposals(
   prisma: PrismaClient,
   workspaceId: string,
   { take, cursor, candidateId, jobId, reviewStatus }: ProposalFilter,
-) =>
-  prisma.evidenceChangeProposal.findMany({
+) {
+  let keysetBoundary: { proposedAt: Date; id: string } | undefined;
+
+  if (cursor) {
+    const row = await prisma.evidenceChangeProposal.findFirst({
+      where: { id: cursor, workspaceId },
+      select: { proposedAt: true, id: true },
+    });
+    if (!row) return [];
+    keysetBoundary = row;
+  }
+
+  return prisma.evidenceChangeProposal.findMany({
     where: {
       workspaceId,
       ...(candidateId ? { candidateId } : {}),
       ...(reviewStatus ? { reviewStatus } : {}),
       ...(jobId ? { evidenceItem: { ledger: { jobId } } } : {}),
+      ...(keysetBoundary
+        ? {
+            OR: [
+              { proposedAt: { lt: keysetBoundary.proposedAt } },
+              { proposedAt: keysetBoundary.proposedAt, id: { lt: keysetBoundary.id } },
+            ],
+          }
+        : {}),
     },
     orderBy: [{ proposedAt: "desc" }, { id: "desc" }],
     take,
-    ...(cursor ? { cursor: { id: cursor, workspaceId }, skip: 1 } : {}),
   });
+}
 
 export const findSourceReferences = (
   prisma: PrismaClient | Prisma.TransactionClient,

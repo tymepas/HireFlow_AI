@@ -38,7 +38,55 @@ describe("database connections", () => {
   });
 
   it("verify the server when a certificate authority is given", () => {
-    expect(connectionConfig(remote, "CERT").ssl).toEqual({ ca: "CERT" });
+    expect(connectionConfig(remote, "CERT").ssl).toEqual({ ca: "CERT", rejectUnauthorized: true });
+  });
+
+  it("reject verify-full without a CA certificate", () => {
+    const url = "postgresql://u:p@db.example.com:5432/postgres?sslmode=verify-full";
+    expect(() => connectionConfig(url)).toThrow(/DATABASE_CA_CERT is not set/);
+    expect(() => connectionConfig(url, undefined, "development")).toThrow(/DATABASE_CA_CERT is not set/);
+  });
+
+  it("reject verify-ca without a CA certificate", () => {
+    const url = "postgresql://u:p@db.example.com:5432/postgres?sslmode=verify-ca";
+    expect(() => connectionConfig(url)).toThrow(/DATABASE_CA_CERT is not set/);
+  });
+
+  it("accept verify-full when a CA certificate is provided", () => {
+    const url = "postgresql://u:p@db.example.com:5432/postgres?sslmode=verify-full";
+    const config = connectionConfig(url, "CERT", "production");
+    expect(config.ssl).toEqual({ ca: "CERT", rejectUnauthorized: true });
+    expect(config.connectionString).not.toContain("sslmode");
+  });
+
+  it("require a CA certificate in production", () => {
+    expect(() => connectionConfig(remote, undefined, "production")).toThrow(
+      /DATABASE_CA_CERT is required in production/,
+    );
+  });
+
+  it("accept a production connection with a CA certificate", () => {
+    const config = connectionConfig(remote, "CERT", "production");
+    expect(config.ssl).toEqual({ ca: "CERT", rejectUnauthorized: true });
+  });
+
+  it("never downgrade explicit verification settings", () => {
+    const url = "postgresql://u:p@db.example.com:5432/postgres?sslmode=verify-full";
+    expect(() => connectionConfig(url, undefined, "production")).toThrow(/DATABASE_CA_CERT/);
+  });
+
+  it("allow unverified connections in development and test", () => {
+    for (const env of ["development", "test", undefined]) {
+      const config = connectionConfig(remote, undefined, env);
+      expect(config.ssl).toEqual({ rejectUnauthorized: false });
+    }
+  });
+
+  it("skip TLS for local databases", () => {
+    for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+      const url = `postgresql://u:p@${host}:5432/postgres`;
+      expect(connectionConfig(url, undefined, "test").ssl).toBe(false);
+    }
   });
 });
 

@@ -231,4 +231,77 @@ describe("reading proposals", () => {
     expect(await count({ candidateId: fixtureIds.candidate })).toBe(5);
     expect(await count({ jobId: fixtureIds.otherWorkspace })).toBe(0);
   });
+
+  it("does not skip a proposal when the cursor proposal is approved between pages", async () => {
+    const page1 = await list({ limit: "2", reviewStatus: "proposed" });
+    expect(page1.body.items).toHaveLength(2);
+    const cursor = page1.body.nextCursor;
+
+    await review("approve", cursor);
+
+    const page2 = await list({ limit: "2", cursor, reviewStatus: "proposed" });
+    const page3Cursor = page2.body.nextCursor;
+    const page3 = page3Cursor
+      ? await list({ limit: "2", cursor: page3Cursor, reviewStatus: "proposed" })
+      : { body: { items: [] } };
+
+    const allIds = [
+      ...page1.body.items.map((p: { id: string }) => p.id),
+      ...page2.body.items.map((p: { id: string }) => p.id),
+      ...page3.body.items.map((p: { id: string }) => p.id),
+    ];
+    expect(new Set(allIds).size).toBe(allIds.length);
+    const proposedIds = [...resumeProposalFixtures, interviewProposalFixture]
+      .filter(({ id }) => id !== cursor)
+      .map(({ id }) => id);
+    expect(allIds.sort()).toEqual(expect.arrayContaining(proposedIds.sort()));
+  });
+
+  it("does not skip a proposal when the cursor proposal is rejected between pages", async () => {
+    const page1 = await list({ limit: "2", reviewStatus: "proposed" });
+    const cursor = page1.body.nextCursor as string;
+    expect(cursor).toBeTruthy();
+
+    await review("reject", cursor);
+
+    const page2 = await list({ limit: "2", cursor, reviewStatus: "proposed" });
+    const remaining = [
+      ...page1.body.items.map((p: { id: string }) => p.id),
+      ...page2.body.items.map((p: { id: string }) => p.id),
+    ];
+    expect(new Set(remaining).size).toBe(remaining.length);
+  });
+
+  it("handles identical proposedAt timestamps without duplicates", async () => {
+    // All fixture resume proposals share T0 ("2027-01-02T09:00:00.000Z"), so
+    // they already have identical proposedAt values. The tie-break is on id.
+    const sameTimestamp = resumeProposalFixtures;
+    expect(new Set(sameTimestamp.map((p) => p.proposedAt)).size).toBe(1);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const res = await list({ limit: "1", ...(cursor ? { cursor } : {}) });
+      seen.push(...res.body.items.map((item: { id: string }) => item.id));
+      cursor = res.body.nextCursor;
+    } while (cursor);
+    expect(new Set(seen).size).toBe(seen.length);
+    // 4 resume proposals at T0, plus 1 interview proposal at T1
+    expect(seen).toHaveLength(5);
+  });
+
+  it("returns an empty page for an unknown cursor", async () => {
+    const res = await list({ limit: "2", cursor: "00000000-0000-4000-8000-000000000099" });
+    expect(res.body.items).toEqual([]);
+    expect(res.body.nextCursor).toBeNull();
+  });
+
+  it("returns an empty page for a cross-workspace cursor", async () => {
+    const outsiderHeaders = await headers(testUsers.outsider, fixtureIds.otherWorkspace);
+    const res = await request(app)
+      .get(buildPath(endpoints.listEvidenceProposals))
+      .query({ limit: "2", cursor: kubernetes })
+      .set(outsiderHeaders);
+    expect(res.body.items).toEqual([]);
+  });
 });
