@@ -14,9 +14,10 @@ Status on 2 January 2027. The deadline is 3 January, 11:59 PM IST.
 | 4 | Each other | Abhijit reviews #3 and Garvit reviews #2. Whichever is approved first merges first |
 | 5 | The second one | Merge `main` into the branch again, resolve `candidates/page.tsx` and get a fresh approval |
 | 6 | Garvit | Change the base of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) from the #3 branch to `main`, mark it ready and get Abhijit's approval |
+| 7 | Garvit | Do the same for the interview branch, `feature/garvit-interview-studio`, after #4 |
 
 ```text
-main <- #1 sign-in <- #3 resumes and evidence <- #4 candidate questions
+main <- #1 sign-in <- #3 resumes and evidence <- #4 candidate questions <- interviews and reports
 main <- #2 application shell
 ```
 
@@ -32,13 +33,14 @@ main <- #2 application shell
 
 ## Conflicts
 
-Both were resolved in a temporary merge, and the browser tests passed inside the shell.
+All were resolved in a temporary merge, and the browser tests passed inside the shell.
 
 | File | Between | Resolution |
 | --- | --- | --- |
 | `app/layout.tsx` | #1 and #2 | Keep the fonts and metadata from #2, and wrap `children` in `<AuthProvider>` |
 | `app/page.tsx` | #1 and #2 | Keep the deletion from #2. Redirect `/` to `/dashboard` |
 | `app/(app)/candidates/page.tsx` | #3 and #2 | Keep the version from #3. It replaces the placeholder |
+| `app/(app)/interviews/page.tsx`, `app/(app)/reports/page.tsx` | Interviews and #2 | Keep the interview branch's versions |
 
 ## Connecting the shell to sign-in, in #2
 
@@ -76,20 +78,29 @@ The rules for saved requirements are in [job-requirements-contract.md](job-requi
 2. Never delete or recreate a requirement once a candidate has a ledger for the job. Its evidence and history would be deleted too.
 3. Each requirement's `sourceExcerpt` must be found in the job description.
 
-## Interview Intelligence
+## Interviews, reports and audit history
 
-- **Input:** read the approved ledger with `getLedger` in `evidence-mapping.service.ts`. Ask about items that are `missing`, `unclear` or `partial`, or that have `hasConflict`. Do not use waiting suggestions: nobody has accepted them.
-- **Output:** every question names a `requirementId`. Discard one whose ID is not in the job. A follow-up also needs the `triggerNoteId` of the note that prompted it, which the database checks.
-- **Notes cannot be edited,** because evidence quotes them. Save a correction as a new note.
-- **Notes to evidence is shared work.** `evidenceMappingAgent` accepts `notes`, and `verifySuggestions` checks quotes against them. Save the result as proposals with the origin `INTERVIEW_UPDATE`. Never write to the ledger directly: the database refuses it.
-- **Treat notes as untrusted text,** with `wrapUntrusted`.
+Built by Garvit on `feature/garvit-interview-studio`, on top of #4. Pages: `/interviews`, `/interviews/:sessionId`, `/reports` (audit history) and `/reports/:reportId`.
 
-## Reports and audit history
+**What Abhijit's work needs to keep for them to work:**
 
-- **Use approved evidence only.** Copy each item's state, summary, conflict and sources from the ledger, and store its `version` as `ledgerVersion`.
-- **Say what is still open.** Put missing, unclear and conflicting items in `openQuestions`, and mention waiting suggestions as a count.
-- **No scores, ranks or recommendations.** The report schema rejects them. `refusalFor` in `queries/guard.ts` can check generated text as well.
-- **Audit events** hold no names or quotes, and may point to deleted records. Show their `summary`, and expect some links to lead nowhere.
+- **Save requirements with the rules in [job-requirements-contract.md](job-requirements-contract.md).** Interviews only need a `READY` job with requirements. They work with jobs created in the app or by `npm run demo:job`.
+- **Keep requirement IDs.** Questions, evidence and saved reports point to them. Labels can change.
+- **The shell:** keep the `/interviews` and `/reports` links as they are in #2. The new pages replace the two placeholders.
+- **The dashboard** can use `GET /interviews`, `GET /evidence-proposals?reviewStatus=proposed` and `GET /audit-events`. All three are ready, so please do not add new endpoints for them.
+
+**Contract changes,** all on interview and report endpoints. None touches jobs, the JD Analyzer or the database:
+
+| Contract | Change |
+| --- | --- |
+| `listInterviews` | New: `GET /interviews` |
+| `InterviewDetail` | Adds `candidateName`, `jobTitle` and `reports` |
+| `QuestionList` | Adds `discarded` |
+| `proposeEvidenceFromNotes` | Also returns `discarded` |
+| `createInterview`, `generateQuestions`, `proposeEvidenceFromNotes` | Can return `CONFLICT` |
+| `createReport` | No AI errors, because code writes the report |
+
+There is no migration. **Please say so before changing** `packages/shared/src/schemas/job.ts`, the Prisma schema or `apps/api/src/routes/index.ts` in a way that removes or renames something. Adding to them is fine.
 
 ## Candidate pool questions
 
@@ -112,13 +123,13 @@ There is no database migration in #3.
 
 ## Still to build
 
-**Confirm who owns each of these before starting,** so that nothing is built twice. See [delivery-readiness.md](delivery-readiness.md) for what the demo needs.
+Ownership was confirmed on 2 January 2027. See [delivery-readiness.md](delivery-readiness.md) for what the demo needs.
 
 | What | Owner |
 | --- | --- |
 | Job creation, JD Analyzer and the jobs screen | Abhijit |
-| Interview questions, notes and follow-ups | Abhijit |
-| Suggested evidence from interview notes | Shared. The agent and checks already accept notes |
-| Evaluation reports and the audit history screen | Abhijit |
+| Requirement approval screen | Abhijit |
+| Recruiter dashboard | Abhijit |
+| Shell connected to sign-in | Abhijit |
 | Live AI evaluation | Garvit |
 | Hosting, a production Supabase project and a production Anthropic key | Shared |

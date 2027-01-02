@@ -3,6 +3,7 @@ import type {
   EvidenceLedger,
   EvidenceRevision,
   MapEvidenceResponse,
+  NoteEvidenceResponse,
   SourcePassage,
 } from "@hireflow/shared";
 import { evidenceMappingAgent, type EvidenceSuggestion } from "../agents/contracts.js";
@@ -10,14 +11,15 @@ import { findPassage } from "../documents/locate.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import type { Orchestrator } from "../orchestration/orchestrator.js";
 import { recordAudit, type AuditContext, type NewAuditEvent } from "../repositories/audit.repository.js";
-import { lockFor } from "../repositories/candidate.repository.js";
+import { lockFor, type CandidateWithDetail } from "../repositories/candidate.repository.js";
 import {
   ensureLedger,
   findEvidenceHistory,
   findLedger,
   findLedgerProposals,
+  type LedgerWithItems,
 } from "../repositories/evidence.repository.js";
-import { findJobWithRequirements } from "../repositories/job.repository.js";
+import { findJobWithRequirements, type JobWithRequirements } from "../repositories/job.repository.js";
 import { AppError } from "../utils/errors.js";
 import { requireCandidate } from "./candidate.service.js";
 import { loadReferences, toLedger, toProposal, toRevision } from "./evidence-mapper.js";
@@ -88,29 +90,25 @@ export function verifySuggestions(
 const claimKey = (state: string, hasConflict: boolean, passages: string[]) =>
   JSON.stringify([state, hasConflict, [...passages].sort()]);
 
-/**
- * Maps a candidate's resumes to the job's requirements. The result is a set of
- * proposals: the approved ledger never changes here. Safe to repeat, because a
- * suggestion is not added again when it is already approved or waiting for review,
- * or when a person rejected it and the evidence has not changed since.
- */
-export async function mapEvidence(
-  { prisma, orchestrator }: Dependencies,
-  context: AuditContext,
-  jobId: string,
-  candidateId: string,
-): Promise<MapEvidenceResponse> {
-  const { workspaceId, requestId } = context;
-  const [job, candidate, existing] = await Promise.all([
-    findJobWithRequirements(prisma, workspaceId, jobId),
-    requireCandidate(prisma, workspaceId, candidateId),
-    findLedger(prisma, workspaceId, jobId, candidateId),
-  ]);
-  if (!job) throw new AppError("NOT_FOUND", "Job not found");
-  if (job.status !== "READY" || job.requirements.length === 0) {
-    throw new AppError("CONFLICT", "This job has no approved requirements yet");
-  }
-  const resumes = candidate.documents.flatMap((document): ResumeSource[] =>
+/** What both agents need to know about the job and the approved evidence. */
+export const ledgerContext = (job: JobWithRequirements, ledger: LedgerWithItems) => ({
+  requirements: job.requirements.map(({ id, label, description, importance }) => ({
+    id,
+    label,
+    description,
+    importance,
+  })),
+  currentEvidence: ledger.items.map((item) => ({
+    requirementId: item.requirementId,
+    state: item.state,
+    summary: item.summary,
+    hasConflict: item.hasConflict,
+    conflictExplanation: item.conflictExplanation,
+  })),
+});
+
+export const readableResumes = (candidate: CandidateWithDetail): ResumeSource[] =>
+  candidate.documents.flatMap((document) =>
     document.status === "READY" && document.extractedText
       ? [
           {
@@ -121,51 +119,22 @@ export async function mapEvidence(
         ]
       : [],
   );
-  if (candidate.status !== "READY" || resumes.length === 0) {
-    throw new AppError("CONFLICT", "Process this candidate's resume first");
-  }
 
-  const requirementIds = job.requirements.map((requirement) => requirement.id);
-  let before = existing;
-  // Only for a new ledger, or requirements added to the job since the last run.
-  if (before?.items.length !== requirementIds.length) {
-    await prisma.$transaction((tx) =>
-      ensureLedger(tx, { workspaceId, jobId, candidateId }, requirementIds),
-    );
-    before = await requireLedger(prisma, workspaceId, jobId, candidateId);
-  }
-  const { id: ledgerId, version } = before;
-  const baseItems = new Map(before.items.map((item) => [item.requirementId, item]));
-
-  // Outside any transaction, because a live model can take a minute.
-  const { data } = await orchestrator.run(
-    evidenceMappingAgent,
-    {
-      requirements: job.requirements.map(({ id, label, description, importance }) => ({
-        id,
-        label,
-        description,
-        importance,
-      })),
-      documents: resumes.map(({ id, text }) => ({ id, text })),
-      notes: [],
-      currentEvidence: before.items.map((item) => ({
-        requirementId: item.requirementId,
-        state: item.state,
-        summary: item.summary,
-        hasConflict: item.hasConflict,
-        conflictExplanation: item.conflictExplanation,
-      })),
-    },
-    { requestId },
-  );
-  const { verified, discarded } = verifySuggestions(
-    data.suggestions,
-    new Set(requirementIds),
-    resumes,
-    [],
-  );
-
+/**
+ * Saves verified suggestions as proposals based on the ledger that the agent saw.
+ * Skips one that is already approved or waiting, or that a person rejected while
+ * the evidence has not changed since.
+ */
+async function saveSuggestions(
+  prisma: PrismaClient,
+  context: AuditContext,
+  ledger: LedgerWithItems,
+  verified: VerifiedSuggestion[],
+  origin: "RESUME_MAPPING" | "INTERVIEW_UPDATE",
+): Promise<void> {
+  const { workspaceId } = context;
+  const { id: ledgerId, version, candidateId } = ledger;
+  const baseItems = new Map(ledger.items.map((item) => [item.requirementId, item]));
   await prisma.$transaction(async (tx) => {
     // A double click must not save every suggestion twice.
     await lockFor(tx, `mapping:${ledgerId}`);
@@ -217,7 +186,7 @@ export async function mapEvidence(
         proposedConflictExplanation: suggestion.conflictExplanation,
         sourceReferenceIds: sources.map((source) => source.id),
         reason: suggestion.reason,
-        origin: "RESUME_MAPPING",
+        origin,
       });
       events.push({
         action: "EVIDENCE_PROPOSED",
@@ -232,6 +201,64 @@ export async function mapEvidence(
     await tx.evidenceChangeProposal.createMany({ data: newProposals });
     await recordAudit(tx, context, ...events);
   });
+}
+
+/**
+ * Maps a candidate's resumes to the job's requirements. The result is a set of
+ * proposals: the approved ledger never changes here. Safe to repeat, because a
+ * suggestion is not added again when it is already approved or waiting for review,
+ * or when a person rejected it and the evidence has not changed since.
+ */
+export async function mapEvidence(
+  { prisma, orchestrator }: Dependencies,
+  context: AuditContext,
+  jobId: string,
+  candidateId: string,
+): Promise<MapEvidenceResponse> {
+  const { workspaceId, requestId } = context;
+  const [job, candidate, existing] = await Promise.all([
+    findJobWithRequirements(prisma, workspaceId, jobId),
+    requireCandidate(prisma, workspaceId, candidateId),
+    findLedger(prisma, workspaceId, jobId, candidateId),
+  ]);
+  if (!job) throw new AppError("NOT_FOUND", "Job not found");
+  if (job.status !== "READY" || job.requirements.length === 0) {
+    throw new AppError("CONFLICT", "This job has no approved requirements yet");
+  }
+  const resumes = readableResumes(candidate);
+  if (candidate.status !== "READY" || resumes.length === 0) {
+    throw new AppError("CONFLICT", "Process this candidate's resume first");
+  }
+
+  const requirementIds = job.requirements.map((requirement) => requirement.id);
+  let before = existing;
+  // Only for a new ledger, or requirements added to the job since the last run.
+  if (before?.items.length !== requirementIds.length) {
+    await prisma.$transaction((tx) =>
+      ensureLedger(tx, { workspaceId, jobId, candidateId }, requirementIds),
+    );
+    before = await requireLedger(prisma, workspaceId, jobId, candidateId);
+  }
+  const { id: ledgerId } = before;
+
+  // Outside any transaction, because a live model can take a minute.
+  const { data } = await orchestrator.run(
+    evidenceMappingAgent,
+    {
+      ...ledgerContext(job, before),
+      documents: resumes.map(({ id, text }) => ({ id, text })),
+      notes: [],
+    },
+    { requestId },
+  );
+  const { verified, discarded } = verifySuggestions(
+    data.suggestions,
+    new Set(requirementIds),
+    resumes,
+    [],
+  );
+
+  await saveSuggestions(prisma, context, before, verified, "RESUME_MAPPING");
 
   const [ledger, proposals] = await Promise.all([
     getLedger(prisma, workspaceId, jobId, candidateId),
@@ -239,6 +266,68 @@ export async function mapEvidence(
   ]);
   const references = await loadReferences(prisma, workspaceId, proposals);
   return { ledger, proposals: proposals.map((row) => toProposal(row, references)), discarded };
+}
+
+export interface NoteToMap {
+  id: string;
+  text: string;
+  question: string | null;
+  requirementId: string | null;
+}
+
+/**
+ * Suggests evidence changes from interview notes. The resumes go along, so that the
+ * agent can notice when the two disagree, but only suggestions that quote one of
+ * these notes are kept. The approved ledger never changes here.
+ */
+export async function mapNotes(
+  { prisma, orchestrator }: Dependencies,
+  context: AuditContext,
+  jobId: string,
+  candidateId: string,
+  notes: NoteToMap[],
+): Promise<NoteEvidenceResponse> {
+  const { workspaceId, requestId } = context;
+  const [job, candidate, ledger] = await Promise.all([
+    findJobWithRequirements(prisma, workspaceId, jobId),
+    requireCandidate(prisma, workspaceId, candidateId),
+    requireLedger(prisma, workspaceId, jobId, candidateId),
+  ]);
+  if (!job) throw new AppError("NOT_FOUND", "Job not found");
+  if (job.status !== "READY" || job.requirements.length === 0) {
+    throw new AppError("CONFLICT", "This job has no approved requirements yet");
+  }
+  const resumes = readableResumes(candidate);
+
+  const { data } = await orchestrator.run(
+    evidenceMappingAgent,
+    {
+      ...ledgerContext(job, ledger),
+      documents: resumes.map(({ id, text }) => ({ id, text })),
+      notes,
+    },
+    { requestId },
+  );
+  const { verified, discarded } = verifySuggestions(
+    data.suggestions,
+    new Set(job.requirements.map(({ id }) => id)),
+    resumes,
+    notes,
+  );
+  const fromNotes = verified.filter(({ sources }) =>
+    sources.some((source) => source.sourceType === "interview_note"),
+  );
+  await saveSuggestions(prisma, context, ledger, fromNotes, "INTERVIEW_UPDATE");
+
+  const open = await findLedgerProposals(prisma, workspaceId, ledger.id, ["proposed"]);
+  const references = await loadReferences(prisma, workspaceId, open);
+  const noteIds = new Set(notes.map(({ id }) => id));
+  const proposals = open
+    .map((row) => toProposal(row, references))
+    .filter(({ proposed }) =>
+      proposed.sources.some((source) => noteIds.has(source.interviewNoteId ?? "")),
+    );
+  return { proposals, discarded };
 }
 
 async function requireLedger(

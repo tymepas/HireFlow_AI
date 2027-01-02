@@ -34,7 +34,17 @@ describe("endpoint contracts", () => {
       "getEvidenceProposal",
       "approveEvidenceProposal",
       "rejectEvidenceProposal",
+      "listInterviews",
+      "createInterview",
+      "getInterview",
+      "generateQuestions",
+      "addNote",
+      "proposeEvidenceFromNotes",
+      "generateFollowUps",
+      "createReport",
+      "getReport",
       "queryCandidates",
+      "listAuditEvents",
     ]);
   });
 

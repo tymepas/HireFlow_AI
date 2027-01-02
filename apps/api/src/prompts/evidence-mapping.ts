@@ -1,5 +1,5 @@
 import type { AgentPrompt, EvidenceMappingInput } from "../agents/contracts.js";
-import { UNTRUSTED_CONTENT_RULES, wrapUntrusted } from "./untrusted.js";
+import { UNTRUSTED_CONTENT_RULES, wrapNote, wrapUntrusted } from "./untrusted.js";
 
 const SYSTEM = `You compare one candidate's documents with a job's requirements and suggest evidence for a recruiter to review. You describe what the documents show, not what the candidate can do. A person approves or rejects every suggestion.
 
@@ -23,10 +23,15 @@ What to return:
 
 ${UNTRUSTED_CONTENT_RULES}`;
 
+/** Added only when there are notes, so the prompt for resumes alone stays as evaluated. */
+const NOTES = `
+
+The interview notes are new. Suggest a change only where a note adds something, and cite that note. Cite the resume passage as well when it still supports the claim, or when the two disagree. An interview-question tag holds what was asked before the note with the same id: it is context, never a source.`;
+
 export const evidenceMappingPrompt = (input: EvidenceMappingInput): AgentPrompt => {
   const sources = [
     ...input.documents.map(({ id, text }) => wrapUntrusted({ kind: "resume", id }, text)),
-    ...input.notes.map(({ id, text }) => wrapUntrusted({ kind: "interview-note", id }, text)),
+    ...input.notes.map(wrapNote),
   ];
   return {
     system: SYSTEM,
@@ -39,6 +44,6 @@ ${JSON.stringify(input.currentEvidence, null, 1)}
 The id on each tag below is its sourceId.
 ${sources.join("\n\n")}
 
-Suggest the evidence changes that these documents support.`,
+Suggest the evidence changes that these documents support.${input.notes.length > 0 ? NOTES : ""}`,
   };
 };

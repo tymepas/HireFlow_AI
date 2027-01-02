@@ -22,7 +22,8 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Candidate pool questions | Working in demo mode, where keywords are matched, and tested on Supabase. Unsupported questions are refused. Live interpretation is untested |
 | Candidate and evidence screens | Working. To be placed inside the application shell |
 | Listing and reading jobs | Working. Jobs can only be added with `npm run demo:job` for now |
-| Creating and analyzing jobs, interviews, reports, audit history screen | Not built. Their endpoints return `501` |
+| Interview questions, notes, follow-ups, reports and audit history | Built, in mock mode |
+| Creating and analyzing jobs | Not built. Their endpoints return `501` |
 | Production deployment | Not started |
 
 ## Run it locally
@@ -91,6 +92,7 @@ Run these from the repository root.
 | `npm run ai:evaluate` | Runs the resume agents on the synthetic cases. Free in mock mode |
 | `npm run supabase:verify-resumes` | Tests the resume workflow on a development project, and keeps three synthetic candidates |
 | `npm run supabase:verify-queries` | Tests candidate questions against the candidates already in a development workspace |
+| `npm run supabase:verify-interviews` | Tests an interview, from questions to a saved report, on a development workspace |
 | `npm run access:grant` | Gives a user access to a workspace. See [setup](docs/supabase-setup.md) |
 
 The `test:e2e` commands need a browser. To use the installed Microsoft Edge, run `$env:PLAYWRIGHT_CHANNEL = "msedge"` first. Otherwise run `npx playwright install chromium` once.
@@ -116,10 +118,10 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 | Garvit | Abhijit | Shared |
 | --- | --- | --- |
 | Anthropic provider and AI reliability | Application shell and design system | Architecture and `packages/shared` |
-| Resume Intelligence and Evidence Mapping agents | JD Analyzer and Interview Intelligence agents | Database schema and migrations |
+| Resume Intelligence, Evidence Mapping and Interview Intelligence agents | JD Analyzer agent | Database schema and migrations |
 | Document processing and source verification | Dashboard and job management | Orchestration and integration |
-| Candidates, evidence ledger and proposal review | Interview Studio and follow-up questions | CI, deployment and documentation |
-| Candidate queries | Evaluation reports and audit history UI | Testing |
+| Candidates, evidence ledger, proposal review and Interview Studio | Job management and requirement approval | CI, deployment and documentation |
+| Candidate queries, evaluation reports and audit history UI | Recruiter dashboard and PR reviews | Testing |
 
 ## Working together
 
@@ -134,8 +136,8 @@ The full list of settings is in [.env.example](.env.example) (API) and [apps/web
 1. **Abhijit:** review and merge sign-in, then put the application shell behind it.
 2. **Abhijit:** job creation and the JD Analyzer, following the [requirements contract](docs/job-requirements-contract.md).
 3. **Garvit:** the live AI evaluation, once approved.
-4. **Abhijit:** interview questions and notes. **Together:** turning notes into suggested evidence.
-5. **Together:** reports, deployment and the demo.
+4. **Garvit:** interviews, notes to evidence, reports and audit history.
+5. **Together:** deployment and the demo.
 
 ## Documentation
 

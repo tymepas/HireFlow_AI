@@ -468,8 +468,11 @@ export const interviewQuestionFixtures: InterviewQuestion[] = [
 
 export const interviewDetailFixture: InterviewDetail = {
   session: interviewSessionFixture,
+  candidateName: candidateFixture.displayName,
+  jobTitle: jobFixture.title,
   questions: interviewQuestionFixtures,
   notes: [interviewNoteFixture],
+  reports: [],
 };
 
 /** Awaiting review. Made from the interview note and based on ledgerFixture. */

@@ -7,34 +7,27 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Step | State | Owner |
 | --- | --- | --- |
 | Sign in | Ready | Garvit |
-| Create a job and analyze its description | **Not on GitHub.** `npm run demo:job` adds the synthetic job instead | Abhijit, to be confirmed |
+| Create a job and analyze its description | **Not on GitHub.** `npm run demo:job` adds the synthetic job instead | Abhijit |
 | Upload and read resumes | Ready | Garvit |
 | Map evidence, then approve or reject it | Ready | Garvit |
 | Ask about the candidate pool | Ready | Garvit |
-| Generate interview questions, take notes, ask follow-ups | **Not on GitHub** | Abhijit, to be confirmed |
-| Turn notes into suggested evidence | **Not started** | Shared, to be confirmed |
-| Evaluation report | **Not on GitHub** | Abhijit, to be confirmed |
-| Audit history screen | **Not on GitHub.** Events are recorded | Abhijit, to be confirmed |
+| Generate interview questions, take notes, ask follow-ups | Ready in mock mode. Live questions are untested | Garvit |
+| Turn notes into suggested evidence | Ready in mock mode | Garvit |
+| Evaluation report | Ready | Garvit |
+| Audit history screen | Ready | Garvit |
 | Application shell and design | Open as #2, not yet connected to sign-in | Abhijit |
-
-**Before anyone starts a missing part, Garvit and Abhijit confirm who owns it.**
 
 ### If time runs out
 
-The steps marked ready already tell a complete story: resumes, sourced evidence, human approval, history and questions. Cut in this order, and say on screen or in the submission what is planned rather than built:
-
-1. Audit history screen
-2. Follow-up questions and notes to evidence
-3. Report
-4. Job analysis, using the synthetic job
+The steps marked ready already tell a complete story, from resumes and sourced evidence to interviews and a report. If job analysis is not finished, use the synthetic job, and say in the submission that it is planned rather than built.
 
 ## Checklist
 
 ### Integration
 
-- [ ] Ownership of the missing parts confirmed
+- [x] Ownership of the missing parts confirmed
 - [ ] #1 reviewed and merged
-- [ ] #3, #2 and #4 merged in the order in [team-handoff.md](team-handoff.md#merge-sequence)
+- [ ] #3, #2, #4 and the interview branch merged in the order in [team-handoff.md](team-handoff.md#merge-sequence)
 - [ ] The whole demo run once on `main`, from a clean `npm ci`
 
 ### Production environment

@@ -27,6 +27,10 @@ const words = (text: string) =>
 
 const HEDGED =
   /\b(helped|assisted|familiar|exposure|basic|beginner|learning|interested|some|no experience|not)\b/i;
+/** Interview notes are sentences, so they say "never used it" where a resume says nothing. */
+const DENIED =
+  /\b(never|no|not|none|neither|without|cannot|lacks?|(?:has|have|had|did|does|do|is|was|were|could|would|ca)n['\u2019]t)\b/i;
+const VAGUE = /\b(a bit|a little|briefly|somewhat|maybe|probably|watched|observed)\b/i;
 
 const NUMBERS = "one two three four five six seven eight nine ten".split(" ");
 const toNumber = (text: string) => Number(text) || NUMBERS.indexOf(text.toLowerCase()) + 1;
@@ -52,7 +56,7 @@ const claim = (
 });
 
 /** Requirements such as "five years of backend experience". */
-function mapYears(needed: number, lines: SourceLine[]): Claim | null {
+function mapYears(needed: number, lines: SourceLine[], subject = "The resume"): Claim | null {
   const stated = lines.find((line) => YEARS.test(line.text));
   const years = stated ? toNumber(YEARS.exec(stated.text)?.[1] ?? "") : 0;
   const starts = lines.flatMap((line) => {
@@ -69,28 +73,48 @@ function mapYears(needed: number, lines: SourceLine[]): Claim | null {
       "unclear",
       "The total length of experience cannot be confirmed.",
       [stated, earliest.line],
-      `The resume states ${years} years, but the earliest listed role starts in ${earliest.label}.`,
+      `${subject} states ${years} years, but the earliest listed role starts in ${earliest.label}.`,
     );
   }
   if (stated) {
     return years >= needed
-      ? claim("supported", `The resume states ${years} years of experience.`, [stated])
-      : claim("partial", `The resume states ${years} years, fewer than the ${needed} asked for.`, [stated]);
+      ? claim("supported", `${subject} states ${years} years of experience.`, [stated])
+      : claim("partial", `${subject} states ${years} years, fewer than the ${needed} asked for.`, [stated]);
   }
   return earliest
     ? claim("unclear", "Roles are listed, but the total experience is not stated.", [earliest.line])
     : null;
 }
 
-function mapTopic(requirement: Requirement, lines: SourceLine[]): Claim | null {
-  const wanted = [...new Set(words(requirement.label))];
-  const scored = lines
+/** "A managed cluster" is not leadership. "Managed a team" is. */
+const MANAGED_THING =
+  /\bmanag(?:e|ed|ing)\b(?!.{0,30}\b(?:teams?|people|engineers?|developers?|interns?)\b)/gi;
+
+const wantedBy = (requirement: Requirement) => [...new Set(words(requirement.label))];
+
+/** The lines that share a word with the requirement, closest first. */
+function relevant(
+  requirement: Requirement,
+  lines: SourceLine[],
+  clean = (text: string) => text,
+) {
+  const wanted = wantedBy(requirement);
+  return lines
     .map((line) => {
-      const present = new Set(words(line.text));
+      const present = new Set(words(clean(line.text)));
       return { line, hits: wanted.filter((word) => present.has(word)) };
     })
     .filter(({ hits }) => hits.length > 0)
     .sort((a, b) => b.hits.length - a.hits.length);
+}
+
+function mapTopic(
+  requirement: Requirement,
+  lines: SourceLine[],
+  subject = "The documents",
+): Claim | null {
+  const wanted = wantedBy(requirement);
+  const scored = relevant(requirement, lines);
   const best = scored[0];
   if (!best) return null;
 
@@ -104,8 +128,71 @@ function mapTopic(requirement: Requirement, lines: SourceLine[]): Claim | null {
   // Alternatives such as "mentoring or leadership" need only one match.
   const met = uncovered.length === 0 || / or /i.test(requirement.label);
   return met
-    ? claim("supported", `The documents describe ${requirement.label}.`, cited)
-    : claim("partial", `The documents cover part of this. Not mentioned: ${uncovered.join(", ")}.`, cited);
+    ? claim("supported", `${subject} describe ${requirement.label}.`, cited)
+    : claim("partial", `${subject} cover part of this. Not mentioned: ${uncovered.join(", ")}.`, cited);
+}
+
+/** What one sentence of a note says about a requirement. */
+export type Answer = "DENIED" | "VAGUE" | "CLEAR";
+export const readAnswer = (sentence: string): Answer =>
+  DENIED.test(sentence) ? "DENIED" : HEDGED.test(sentence) || VAGUE.test(sentence) ? "VAGUE" : "CLEAR";
+
+/** The sentences of a note that are about a requirement: by topic, or as an answer to its question. */
+export function sentencesAbout(
+  requirement: Requirement,
+  note: EvidenceMappingInput["notes"][number],
+): { line: SourceLine; onTopic: boolean }[] {
+  const lines = note.text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((text) => ({ sourceId: note.id, text: text.trim() }))
+    .filter(({ text }) => text !== "");
+  const onTopic = relevant(requirement, lines, (text) => text.replace(MANAGED_THING, "")).map(({ line }) => ({ line, onTopic: true }));
+  if (onTopic.length > 0) return onTopic;
+  return note.requirementId === requirement.id
+    ? lines.map((line) => ({ line, onTopic: false }))
+    : [];
+}
+
+/** Interview notes first, with resume lines where they add to the note or disagree with it. */
+function mapNotes(
+  requirement: Requirement,
+  needed: string | undefined,
+  notes: EvidenceMappingInput["notes"],
+  documents: SourceLine[],
+): Claim | null {
+  const said = notes.flatMap((note) => sentencesAbout(requirement, note));
+  const first = said[0];
+  if (!first) return null;
+  if (needed && said.some(({ line }) => YEARS.test(line.text))) {
+    return mapYears(toNumber(needed), [...said.map(({ line }) => line), ...documents], "The candidate");
+  }
+
+  const clear = said.filter(({ line, onTopic }) => onTopic && readAnswer(line.text) === "CLEAR");
+  const denied = said.find(({ line }) => readAnswer(line.text) === "DENIED");
+  const inResume = relevant(requirement, documents)
+    .map(({ line }) => line)
+    .filter(({ text }) => !HEDGED.test(text));
+  if (clear.length > 0 && !needed) {
+    const cited = clear.slice(0, 2).map(({ line }) => line);
+    const added = inResume.slice(0, 1);
+    return mapTopic(
+      requirement,
+      [...cited, ...added],
+      added.length > 0 ? "The interview and the resume" : "The interview notes",
+    );
+  }
+  if (denied) {
+    const other = needed ? undefined : inResume[0];
+    return other
+      ? claim(
+          "unclear",
+          "The resume and the interview do not agree on this.",
+          [denied.line, other],
+          `The resume mentions ${requirement.label}, but in the interview the candidate said otherwise.`,
+        )
+      : claim("unclear", "In the interview, the candidate said this was not part of their work.", [denied.line]);
+  }
+  return claim("unclear", "This came up in the interview, but the candidate's own part is not clear.", [first.line]);
 }
 
 /**
@@ -116,15 +203,20 @@ function mapTopic(requirement: Requirement, lines: SourceLine[]): Claim | null {
 export function mockEvidenceMapping(input: EvidenceMappingInput): {
   suggestions: EvidenceSuggestion[];
 } {
-  const lines = [...input.notes, ...input.documents].flatMap(({ id, text }) =>
+  const fromNotes = input.notes.length > 0;
+  const lines = input.documents.flatMap(({ id, text }) =>
     readLines(text).map((line) => ({ sourceId: id, text: withoutBullet(line.text) })),
   );
   const suggestions = input.requirements.flatMap((requirement): EvidenceSuggestion[] => {
     const needed = YEARS.exec(`${requirement.label} ${requirement.description}`)?.[1];
-    const found = needed ? mapYears(toNumber(needed), lines) : mapTopic(requirement, lines);
+    const found = fromNotes
+      ? mapNotes(requirement, needed, input.notes, lines)
+      : needed
+        ? mapYears(toNumber(needed), lines)
+        : mapTopic(requirement, lines);
     const current = input.currentEvidence.find((item) => item.requirementId === requirement.id);
     if (!found || (current?.state === found.state && current.summary === found.summary)) return [];
-    return [{ requirementId: requirement.id, ...found, reason: "Found in the candidate's documents" }];
+    return [{ requirementId: requirement.id, ...found, reason: fromNotes ? "Said in the interview" : "Found in the candidate's documents" }];
   });
   return { suggestions };
 }

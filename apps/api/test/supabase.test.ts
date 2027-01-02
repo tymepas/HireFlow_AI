@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runInterviewCheck } from "../scripts/interview-check.js";
 import { runQueryCheck } from "../scripts/query-check.js";
 import { runResumeCheck } from "../scripts/resume-check.js";
 import { runReviewCheck } from "../scripts/review-check.js";
@@ -188,6 +189,16 @@ describe("with the local stand-in", () => {
       const failures = await runQueryCheck({ ...common, workspaceSlug: "northwind-demo" });
       expect(failed()).toEqual([]);
       expect(failures).toBe(0);
+    }, 40_000);
+
+    it("take a candidate through an interview once", async () => {
+      const options = { ...common, workspaceSlug: "northwind-demo" };
+      const failures = await runInterviewCheck(options);
+      expect(failed()).toEqual([]);
+      expect(failures).toBe(0);
+      lines = [];
+      expect(await runInterviewCheck(options)).toBe(0);
+      expect(lines.join()).toContain("Nothing was changed");
     }, 40_000);
   });
 });

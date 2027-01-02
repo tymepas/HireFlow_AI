@@ -125,6 +125,16 @@ npm run supabase:verify-queries <project-ref> northwind-demo
 
 You sign in at a prompt. It asks about the candidates that are already there, compares every answer with the database, and adds nothing except audit events.
 
+## 12. Test an interview
+
+After step 10, with the API running in mock mode:
+
+```powershell
+npm run supabase:verify-interviews <project-ref> northwind-demo
+```
+
+You sign in at a prompt. It starts one interview for a synthetic candidate, writes questions, adds a note, approves the evidence it leads to **as you**, and saves a report. It keeps the records and changes nothing when you run it again.
+
 ## Test results
 
 On the development project, 2 January 2027, with a signed-in user and mock AI:
@@ -135,6 +145,7 @@ On the development project, 2 January 2027, with a signed-in user and mock AI:
 | `supabase:verify-review` | 28 of 28 passed |
 | `supabase:verify-resumes` | 33 of 33 passed |
 | `supabase:verify-queries` | 24 of 24 passed |
+| `supabase:verify-interviews` | Not run yet |
 
 No approved entry was unclear or conflicting at the time, and there was one workspace and one job. Those cases are covered by the automated tests only.
 
