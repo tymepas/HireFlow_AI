@@ -674,11 +674,13 @@ test.describe("leaving while the request runs", () => {
     await page.goBack();
     await expectKept(form);
     // Clicks in the first task after the form has been told, before the browser can paint.
+    // Only for the answer to the POST: the dashboard's requests can still be running.
     await page.evaluate(() => {
       const button = document.querySelector<HTMLButtonElement>("main button[type=submit]");
       const json = Response.prototype.json;
       Response.prototype.json = async function () {
         const body = await json.call(this);
+        if (this.status !== 201) return body;
         for (const delay of [0, 0, 1, 5]) setTimeout(() => button?.click(), delay);
         return body;
       };

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SectionLink } from "@/components/section-link";
 import { Brand } from "./brand";
 import { MobileNav } from "./mobile-nav";
 import { SidebarContent } from "./sidebar-content";
@@ -13,12 +14,12 @@ interface AppShellProps {
 export function AppShell({ workspaceName, userEmail, children }: AppShellProps) {
   return (
     <div className="min-h-dvh lg:flex">
-      <a
-        href="#main"
+      <SectionLink
+        targetId="main"
         className="sr-only z-50 rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to content
-      </a>
+      </SectionLink>
       <aside className="sticky top-0 hidden h-dvh w-58 shrink-0 overflow-y-auto border-r bg-card lg:block">
         <SidebarContent workspaceName={workspaceName} userEmail={userEmail} />
       </aside>

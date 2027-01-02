@@ -11,6 +11,7 @@ import { ArrowLeft, CircleAlert, CircleCheck, Clock, LoaderCircle, type LucideIc
 import Link from "next/link";
 import { useCallback, useEffect, useRef } from "react";
 import { LoadError, LoadingNote } from "@/components/load-state";
+import { SectionLink } from "@/components/section-link";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/features/auth";
@@ -262,7 +263,7 @@ function Description({ segments }: { segments: Segment[] }) {
               key={index}
               id={markId(mark)}
               tabIndex={-1}
-              className="scroll-mt-24 bg-source-highlight text-inherit outline-none target:ring-2 target:ring-ring"
+              className="scroll-mt-24 bg-source-highlight text-inherit outline-none focus:ring-2 focus:ring-ring"
             >
               {text}
             </mark>
@@ -431,7 +432,9 @@ function NotAccepted({
                 )}
                 {mark !== null && (
                   <Button asChild variant="link" className="h-11 px-0">
-                    <a href={`#${markId(mark)}`}>Show passage {index + 1} in the description</a>
+                    <SectionLink targetId={markId(mark)}>
+                      Show passage {index + 1} in the description
+                    </SectionLink>
                   </Button>
                 )}
               </li>

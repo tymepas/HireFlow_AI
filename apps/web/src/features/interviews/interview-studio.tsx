@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { LoadError, LoadingNote } from "@/components/load-state";
+import { SectionLink } from "@/components/section-link";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/features/auth";
 import { EvidenceLedger } from "@/features/evidence/evidence-ledger";
@@ -31,9 +32,9 @@ function Notice({ message }: { message: Message | null }) {
       {message.showLedger && (
         <>
           {" "}
-          <a href="#ledger-title" className="text-accent-foreground underline">
+          <SectionLink targetId="ledger-title" className="text-accent-foreground underline">
             Review in the ledger
-          </a>
+          </SectionLink>
         </>
       )}
     </p>

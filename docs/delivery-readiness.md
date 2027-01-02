@@ -17,7 +17,7 @@ Status on 2 January 2027. The deadline is **3 January, 11:59 PM IST**. Nothing h
 | Evaluation report | Ready | Garvit |
 | Audit history screen | Ready | Garvit |
 | Application shell and design | Open as #2. Connected to sign-in and up to date with `main` on `feature/abhijit-job-management`, not yet on `main` | Abhijit |
-| Recruiter dashboard | **Not built.** The page is a placeholder | Abhijit |
+| Recruiter dashboard | Built, tested locally only | Abhijit |
 
 ### If time runs out
 

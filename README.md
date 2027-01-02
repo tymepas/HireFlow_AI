@@ -24,7 +24,7 @@ In demo mode (`AI_MODE=mock`) simple word rules stand in for the AI. They read t
 | Creating, listing and reading jobs | Working. Creating is not yet tried on a Supabase project. Only `npm run demo:job` adds a job with requirements for now |
 | Interview questions, notes, follow-ups, reports and audit history | Built, in mock mode |
 | Analyzing jobs | Working in demo mode, tested locally only. Live analysis is untested. Approving the requirements is built, but needs a migration that is not applied yet, so the job stays a draft until then |
-| Recruiter dashboard | Not built. The page is a placeholder |
+| Recruiter dashboard | Built, tested locally only. Shows what waits for the recruiter, upcoming interviews and recent activity |
 | Production deployment | Not started |
 
 ## Run it locally

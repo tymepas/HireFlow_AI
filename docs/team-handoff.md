@@ -121,6 +121,6 @@ Ownership was confirmed on 2 January 2027. See [delivery-readiness.md](delivery-
 | What | Owner |
 | --- | --- |
 | Applying the [fourth migration](job-requirements-contract.md#the-fourth-migration) to `hireflow-dev`. Requirement approval is built and waits for it. **Until then no job made in the app can become `READY`, so none takes resumes** | Abhijit. Agree on the migration with Garvit first |
-| Recruiter dashboard. **Not implemented:** the page is a placeholder | Abhijit |
+| Recruiter dashboard. Built, and waits for review | Abhijit |
 | Live AI evaluation | Garvit |
 | Hosting, a production Supabase project and a production Anthropic key | Shared |
