@@ -152,7 +152,7 @@ All four return `200`. Each match has one or more findings, and `basis` says whe
 | `RESUME` | The resume says so. Nobody has reviewed it | At least one |
 | `NOT_READ` | The resume has not been read, so nothing is known | None |
 
-Waiting suggestions never appear as findings. `limitations` says how many there are, and how many resumes could not be searched. Matches are alphabetical. `interpretedBy` is `RULES` in mock mode and `MODEL` in live mode.
+Waiting suggestions never appear as findings. `limitations` says how many there are, how many resumes could not be searched, and how many candidates only deny the topic. **Always show the limitations:** they also say when a match is unclear, when an entry has no source, and when a list is not complete. Matches are alphabetical. `interpretedBy` is `RULES` in mock mode and `MODEL` in live mode.
 
 ## Fixtures
 

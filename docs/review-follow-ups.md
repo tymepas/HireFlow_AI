@@ -1,6 +1,8 @@
 # Review follow-ups
 
-From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 2 January 2027. The four demo blockers are fixed in #3: broken uploads, Word files that use too much memory, long resumes in mock mode, and denied or misread skills. So is the same risk in PDF files. Everything below is **known and not fixed**.
+From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 2 January 2027. The four demo blockers are fixed in #3: broken uploads, Word files that use too much memory, long resumes in mock mode, and denied or misread skills. So is the same risk in PDF files.
+
+His review of [#4](https://github.com/tymepas/HireFlow_AI/pull/4) on the same day is answered in #4: H1 to H4, M1, M3, M4 and M6. Everything below is **known and not fixed**.
 
 ## Before a public deployment
 
@@ -15,6 +17,7 @@ From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 
 | Claims are not checked against their quote | A real quote can be attached to an invented skill, title, employer or date | `services/resume-processing.service.ts`, `groundExtraction` |
 | A late failure can overwrite a newer success | A run can be taken over after five minutes. If the first run then fails, it marks a finished candidate as failed. Mock runs end in far less than a second | `claimResume` and `processCandidate`. Needs an ownership token |
 | Similar suggestions are not recognised | Only the same quotes count as a repeat. A slightly different quote makes a duplicate, or brings back a rejected suggestion. Mock output is always the same for the same resume | `services/evidence-mapping.service.ts`, `claimKey` |
+| **M5: a model's search plan is only partly checked** | The code checks its topics against the question, but not its states, its kind or "all" against "any". A model could turn "no approved evidence" into "supported" | `queries/plan.ts`, `isFaithful`. `readStatus` already reads the states from the question |
 | Hidden instructions are found by a few patterns | Other wordings pass, and the headline is not checked at all | `services/source-verification.service.ts`, `INSTRUCTION` |
 
 ## Later
@@ -28,15 +31,16 @@ From Abhijit's review of [#3](https://github.com/tymepas/HireFlow_AI/pull/3) on 
 | Deleting a candidate | The API can do it, but no screen offers it |
 | Mock label | The ledger says that demo mode uses word rules. The candidate profile does not |
 | Phone numbers in mock mode | A date range such as "2019-2023" can be shown as the phone number when the resume has none before it |
+| M2: everyday words read as a status | In a question, "open" means unresolved evidence. So "Who mentions open source?" is not understood |
+| Identity words that no list has | "Who mentions X?" can find one when a requirement contains it. "Who is X?" and "X candidates" cannot. See [architecture.md](architecture.md#candidate-pool-questions) |
+| Some legitimate topics are declined | Words such as "visa", "medical" and "family" are always declined, also for a job in that field |
+| L1 to L6 of #4 | Cutting of source passages, the origin of missing evidence, loading whole resumes that are not needed, errors in live mode, and more than one page in the job picker. Suggested questions that would be declined are no longer offered |
 | Mock rules are for English | See the table in [architecture.md](architecture.md#ai-design). Unusual wordings can still be read wrongly, so a person reviews every suggestion |
 
-## When #4, #5 and #6 are updated from `main`
+## When #5 and #6 are updated
 
-A trial merge conflicts in two files only. #2 has the same conflicts with #3 as before.
+#4 already contains #3. A trial merge of #4 into #5 and #6 conflicts in one file. #2 has the same conflicts with #3 as before.
 
-| File | Conflicts in | Resolution |
-| --- | --- | --- |
-| `ai/mock/resume-intelligence.ts` | #4, #5, #6 | Take the version from #3. Keep the skill list in `queries/vocabulary.ts`, and let `ai/mock/skills.ts` import it from there |
-| `ai/mock/evidence-mapping.ts` | #5, #6 | Take `mapTopic`, `mapYears` and `claim` from #3 and give them the `subject` from #5. Keep `mapNotes`, and let it read sentences with `readStandings` instead of `HEDGED` and `DENIED` |
-
-Git does not report one more thing: the candidate questions in #4 look for a word in a resume line. They do not use the new rules, so a question about Kubernetes can still show the line "No Kubernetes experience". Check this when #4 is updated.
+| File | Resolution |
+| --- | --- |
+| `ai/mock/evidence-mapping.ts` | Take `mapTopic`, `mapYears` and `claim` from #3 and give them the `subject` from #5. Keep `mapNotes`, and let it read sentences with `readStandings` instead of `HEDGED` and `DENIED` |

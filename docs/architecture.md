@@ -98,9 +98,26 @@ A model never answers a question and never sees a candidate. In live mode it wou
 
 Questions **fail closed**. Code checks each one before and after any model sees it:
 
-1. Rankings, hiring decisions and personal characteristics are declined. These are patterns, and they will miss some wordings.
+1. Rankings, hiring decisions and personal characteristics are declined. **A job's requirements never change this.** "Indian GST filing" can be searched for as a whole, because it is work, but "Indian" cannot, even when a requirement contains it.
 2. Every word must be question wording, a supported status, or a term from the job's requirements or a list of common skills and kinds of work. Otherwise nothing is searched, and the answer names the word. So "Who speaks Hindi?" finds nothing, although no pattern mentions it.
-3. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
+3. A word that describes people, as in "Who is X?", "X candidates" or "people from X", must be a common skill or kind of work. A requirement is not enough. This catches identity words that no list has.
+4. Words such as "not", "except" and "only" are never a topic, because ignoring them would reverse the question.
+5. The plan may hold at most three topics, all of them from the question. It has no field for a count, a score or an order.
+
+These lists will never be complete. One gap is known: an unlisted identity word can still be searched for as "Who mentions X?" when a requirement contains it.
+
+**Combining:** "A and B" needs something for both, and "A or B" for one of them. This is the same for topics and for evidence states. Questions with two meanings are not answered, such as "A and B or C" or "supported A and missing B".
+
+**What counts as a match:**
+
+- An approved entry needs a source passage. Without one it is only a status, and appears only when the question asks for that status.
+- A resume line that denies the skill is not a match. The answer says how many candidates were left out for this reason.
+- "Learning Kubernetes" is a match, but the finding says that it is limited.
+- "Excel" and "Go" count only where the tool is meant.
+
+**Limits:** the first 200 candidates by name are searched and 50 matches are shown. When there are more, the answer itself says so. Unread resumes are always counted in the whole pool.
+
+**Contact details** are cut out of every passage and summary. What is left of a passage is still word for word in its source. Dates such as "2019-2023" stay.
 
 The cost is that a real skill is not searchable when it is neither in the job's requirements nor on the list. Add it to the requirements, or to `queries/vocabulary.ts`.
 
