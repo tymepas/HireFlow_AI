@@ -47,6 +47,10 @@ test("from uploaded resumes to approved evidence with history", async ({ page })
   await expect(kubernetes.getByText("No evidence has been approved")).toBeVisible();
   await expect(kubernetes.getByText("Operated payment services on Kubernetes")).toBeVisible();
   await expect(kubernetes.getByText("Resume, page 2, Experience")).toBeVisible();
+  // Each card has its own name, so a screen reader can tell them apart.
+  await expect(
+    page.getByRole("region", { name: "Suggested change for Kubernetes operations", exact: true }),
+  ).toHaveCount(1);
 
   await kubernetes.getByLabel(/Reason for your decision/).fill("Matches the resume");
   await kubernetes.getByRole("button", { name: "Approve" }).click();

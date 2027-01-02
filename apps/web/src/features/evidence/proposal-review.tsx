@@ -18,10 +18,13 @@ import { EvidenceStateLabel } from "./evidence-state";
 
 /** A suggested change next to what it would replace. Nothing changes until it is approved. */
 export function ProposalReview({
+  label,
   proposal,
   item,
   onReviewed,
 }: {
+  /** Names the card for screen readers. Must be unique on the page. */
+  label: string;
   proposal: EvidenceChangeProposal;
   item: EvidenceItem;
   /**
@@ -55,7 +58,7 @@ export function ProposalReview({
 
   return (
     <section
-      aria-label="Suggested change"
+      aria-label={label}
       className="space-y-3 rounded-md border border-accent-border bg-row-selected p-4"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
